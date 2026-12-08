@@ -1,0 +1,2872 @@
+# Author:      SnowWolf725
+# Date:        2026/12/7
+# Description: Patch IME
+diff --git a/crates/skyward-preview/src/main.rs b/crates/skyward-preview/src/main.rs
+index d086e34..17d3a4b 100644
+--- a/crates/skyward-preview/src/main.rs
++++ b/crates/skyward-preview/src/main.rs
+@@ -17,6 +17,7 @@ use skyward_ui::app::{
+ };
+ use skyward_ui::canvas::Drawn;
+ use skyward_ui::widgets::{self, Bar, Bolt, Cap, Layer};
++use skyward_ui::zhuyin::Mode;
+ use skyward_ui::{editor, fmt, pages, Canvas, Ctx, Fonts, Lang, Theme};
+ use skyward_vab::{BootSlots, FailureCode, Hold, Slot, SnapshotState, Standing};
+ use std::collections::BTreeSet;
+@@ -437,7 +438,7 @@ fn main() -> Result<()> {
+     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
+         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
+     };
+-    let pages: [PageShot; 185] = [
++    let pages: [PageShot; 187] = [
+         ("11-install-light-locked", Screen::Install, false, &|app| {
+             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
+         }),
+@@ -662,6 +663,22 @@ fn main() -> Result<()> {
+         }),
+         ("153-wlan-light-searching", Screen::Wlan, false, &|app| app.state.wlan = Some(Wlan { power: Power::On, ..Wlan::default() })),
+         ("154-wlan-add-light", Screen::WlanAdd, false, &|app| adding(app, "", Security::Open, Field::Name, false)),
++        ("159-wlan-add-zhuyin-light", Screen::WlanAdd, false, &|app| {
++            adding(app, "", Security::Open, Field::Name, false);
++            app.state.ime.mode = Mode::Zhuyin;
++            app.state.layer = Layer::Zhuyin;
++            for ch in "ㄓㄨㄥ".chars() {
++                app.state.ime.push(ch);
++            }
++        }),
++        ("160-wlan-add-zhuyin-dark", Screen::WlanAdd, true, &|app| {
++            adding(app, "", Security::Open, Field::Name, false);
++            app.state.ime.mode = Mode::Zhuyin;
++            app.state.layer = Layer::Zhuyin;
++            for ch in "ㄇㄚ".chars() {
++                app.state.ime.push(ch);
++            }
++        }),
+         ("155-wlan-add-light-password", Screen::WlanAdd, false, &|app| {
+             adding(app, "Skyward-Attic", Security::Psk, Field::Password, false);
+             app.state.password = "skyward2024".into();
+diff --git a/crates/skyward-ui/src/app/act.rs b/crates/skyward-ui/src/app/act.rs
+index 02b8bb6..41406fb 100644
+--- a/crates/skyward-ui/src/app/act.rs
++++ b/crates/skyward-ui/src/app/act.rs
+@@ -1,6 +1,7 @@
+ //! What a control does once it is tapped, typed on or swiped.
+ 
+ use super::*;
++use crate::zhuyin::{is_tone, is_zhuyin, Mode};
+ 
+ impl App {
+     /// Carry out a tapped control.
+@@ -186,6 +187,7 @@ impl App {
+             Action::RenameEntry => {
+                 self.state.new_name = self.state.file.as_ref().expect("the file page shows an entry").name.clone();
+                 self.state.layer = Layer::Letters;
++                self.state.ime = Ime::default();
+                 self.open(Screen::Rename);
+             }
+             Action::EditEntry => return vec![Effect::OpenText(self.entry_path())],
+@@ -373,6 +375,7 @@ impl App {
+                 let running = self.term.as_ref().is_some_and(|term| term.running);
+                 self.open(Screen::Terminal);
+                 self.state.layer = Layer::Letters;
++                self.state.ime = Ime::default();
+                 if running {
+                     return vec![Effect::ShellTo(folder)];
+                 }
+@@ -462,6 +465,7 @@ impl App {
+                 self.state.password.clear();
+                 self.state.show_password = false;
+                 self.state.layer = Layer::Letters;
++                self.state.ime = Ime::default();
+                 self.open(Screen::WlanAdd);
+             }
+             Action::TypeInto(field) => {
+@@ -471,6 +475,24 @@ impl App {
+                     self.refresh();
+                 }
+             }
++            Action::ImeCandidate(i) => {
++                if let Some(ch) = self.state.ime.take(i) {
++                    self.typing().push(ch);
++                }
++                self.edits += 1;
++                self.refresh_keyboard_area();
++            }
++            Action::ImePage(by) => {
++                self.state.ime.turn(by);
++                self.refresh_keyboard_area();
++            }
++            Action::ImeTone(ch) => {
++                if self.state.ime.mode == Mode::Zhuyin {
++                    self.state.ime.push(ch);
++                    self.edits += 1;
++                    self.refresh_keyboard_area();
++                }
++            }
+             Action::ChooseSecurity => {
+                 self.state.adding.as_mut().expect("the protection is on the page that adds a network").choosing = true;
+                 // The page draws the row held down while its list is open.
+@@ -602,6 +624,49 @@ impl App {
+     /// opens the first result of a search, and runs a terminal's command.
+     fn type_key(&mut self, cap: Cap, now: u64) -> Vec<Effect> {
+         let (l, layer) = (self.state.lang, self.state.layer);
++        if cap == Cap::Ime {
++            self.state.ime.switch();
++            self.state.layer = if self.state.ime.mode == Mode::Zhuyin { Layer::Zhuyin } else { Layer::Letters };
++            self.refresh();
++            return Vec::new();
++        }
++        if self.state.ime.mode == Mode::Zhuyin && layer == Layer::Zhuyin {
++            match cap {
++                Cap::Char(ch) if is_zhuyin(ch) || is_tone(ch) => {
++                    self.state.ime.push(ch);
++                    self.edits += 1;
++                    self.refresh_keyboard_area();
++                    return Vec::new();
++                }
++                Cap::Show(to) => {
++                    self.state.ime.reset();
++                    self.state.layer = to;
++                    self.refresh();
++                    return Vec::new();
++                }
++                Cap::Backspace if self.state.ime.composing() => {
++                    self.state.ime.pop();
++                    self.edits += 1;
++                    self.refresh_keyboard_area();
++                    return Vec::new();
++                }
++                Cap::Space if self.state.ime.composing() => {
++                    if let Some(ch) = self.state.ime.commit() {
++                        self.typing().push(ch);
++                    }
++                    self.edits += 1;
++                    self.refresh_keyboard_area();
++                    return Vec::new();
++                }
++                Cap::Enter if self.state.ime.composing() => {
++                    if let Some(ch) = self.state.ime.commit() {
++                        self.typing().push(ch);
++                    }
++                    self.edits += 1;
++                }
++                _ => {}
++            }
++        }
+         match cap {
+             Cap::Char(ch) => {
+                 let shifted = self.state.layer == Layer::Shifted;
+@@ -623,6 +688,7 @@ impl App {
+                 self.state.layer = if self.state.layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted };
+             }
+             Cap::Show(layer) => self.state.layer = layer,
++            Cap::Ime => unreachable!("handled above"),
+             Cap::Enter => match self.screen() {
+                 Screen::Search => {
+                     if let Some(first) = search::find_on(&self.state.search, l, |screen| self.state.offers(screen)).first() {
+diff --git a/crates/skyward-ui/src/app/entry.rs b/crates/skyward-ui/src/app/entry.rs
+index 3511e99..74f2a7f 100644
+--- a/crates/skyward-ui/src/app/entry.rs
++++ b/crates/skyward-ui/src/app/entry.rs
+@@ -72,6 +72,7 @@ impl App {
+         let l = editor::layout(&self.theme(), f);
+         self.state.editor = Some(Editor::new(path, &text, l.cols as usize, l.rows as usize));
+         self.state.layer = Layer::Letters;
++        self.state.ime = Ime::default();
+         self.unsaved_warned = None;
+         self.open(Screen::Editor);
+     }
+@@ -111,6 +112,7 @@ impl App {
+             Cap::Char(ch) if layer == Layer::Shifted => {
+                 ed.insert(ch.to_ascii_uppercase());
+                 self.state.layer = Layer::Letters;
++        self.state.ime = Ime::default();
+             }
+             Cap::Char(ch) => ed.insert(ch),
+             Cap::Space => ed.insert(' '),
+@@ -118,6 +120,7 @@ impl App {
+             Cap::Enter => ed.newline(),
+             Cap::Shift => self.state.layer = if layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted },
+             Cap::Show(shown) => self.state.layer = shown,
++            Cap::Ime => {}
+         }
+         self.edits += 1;
+         // The keyboard stays as it was while its keys do.
+diff --git a/crates/skyward-ui/src/app/mod.rs b/crates/skyward-ui/src/app/mod.rs
+index e11bd4d..651d86e 100644
+--- a/crates/skyward-ui/src/app/mod.rs
++++ b/crates/skyward-ui/src/app/mod.rs
+@@ -23,6 +23,7 @@ use crate::term::{self, Term, TermKey};
+ use crate::texts;
+ use crate::theme::Theme;
+ use crate::widgets::{self, Bar, Bolt, Cap, Layer, WlanMark};
++use crate::zhuyin::Ime;
+ use skyward_info::DeviceInfo;
+ use skyward_install::{Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
+ use skyward_net::download::{Failure, Progress};
+@@ -299,6 +300,12 @@ pub enum Action {
+     SystemSize(usize),
+     /// A key of the on-screen keyboard.
+     Type(Cap),
++    /// Pick a candidate the input method offers.
++    ImeCandidate(usize),
++    /// Add a tone mark to the zhuyin preedit.
++    ImeTone(char),
++    /// Turn the candidate page, by this many pages.
++    ImePage(isize),
+     /// A key of the row above the keyboard, the terminal's or the editor's.
+     TermKey(TermKey),
+     /// Empty the search field.
+@@ -1597,6 +1604,13 @@ impl App {
+ 
+     /// What the page shows changed only in rows `first..end`: draw those
+     /// again, and the rest stays as drawn.
++    /// Redraw what lies above the keyboard, where the candidates show.
++    fn refresh_keyboard_area(&mut self) {
++        let t = self.theme();
++        let top = (t.m.h as f32 - widgets::keyboard_height(&t)).floor() as u32;
++        self.refresh_rows(0, top);
++    }
++
+     fn refresh_rows(&mut self, first: u32, end: u32) {
+         if self.frame.is_none() {
+             return;
+diff --git a/crates/skyward-ui/src/app/nav.rs b/crates/skyward-ui/src/app/nav.rs
+index a53dab3..f4c5951 100644
+--- a/crates/skyward-ui/src/app/nav.rs
++++ b/crates/skyward-ui/src/app/nav.rs
+@@ -294,10 +294,12 @@ impl App {
+             Screen::Search => {
+                 self.state.search.clear();
+                 self.state.layer = Layer::Letters;
++                self.state.ime = Ime::default();
+                 Vec::new()
+             }
+             Screen::Terminal => {
+                 self.state.layer = Layer::Letters;
++                self.state.ime = Ime::default();
+                 if self.term.is_none() {
+                     self.shell_folder = "/".into();
+                     vec![Effect::StartShell(self.shell_folder.clone())]
+diff --git a/crates/skyward-ui/src/app/state.rs b/crates/skyward-ui/src/app/state.rs
+index 9e752bb..0489deb 100644
+--- a/crates/skyward-ui/src/app/state.rs
++++ b/crates/skyward-ui/src/app/state.rs
+@@ -123,6 +123,8 @@ pub struct State {
+     pub search: String,
+     /// The on-screen keyboard's layer.
+     pub layer: Layer,
++    /// The on-screen input method; English until the user switches.
++    pub ime: Ime,
+     /// The key of the on-screen keyboard, or the choice of a list open over
+     /// the page, a finger holds down.
+     pub held: Option<Action>,
+@@ -254,6 +256,7 @@ impl Default for State {
+             code: String::new(),
+             search: String::new(),
+             layer: Layer::Letters,
++            ime: Ime::default(),
+             held: None,
+             files: Folder::new("/"),
+             storage: Folder::new(""),
+diff --git a/crates/skyward-ui/src/app/terminal.rs b/crates/skyward-ui/src/app/terminal.rs
+index 964cc43..667db3f 100644
+--- a/crates/skyward-ui/src/app/terminal.rs
++++ b/crates/skyward-ui/src/app/terminal.rs
+@@ -56,6 +56,7 @@ impl App {
+         match cap {
+             Cap::Shift => self.state.layer = if self.state.layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted },
+             Cap::Show(layer) => self.state.layer = layer,
++            Cap::Ime => {}
+             _ => {}
+         }
+         let shifted = self.state.layer == Layer::Shifted;
+diff --git a/crates/skyward-ui/src/app/wlan.rs b/crates/skyward-ui/src/app/wlan.rs
+index efe3e54..58ad3fa 100644
+--- a/crates/skyward-ui/src/app/wlan.rs
++++ b/crates/skyward-ui/src/app/wlan.rs
+@@ -86,6 +86,7 @@ impl App {
+         self.state.password.clear();
+         self.state.show_password = false;
+         self.state.layer = Layer::Letters;
++        self.state.ime = Ime::default();
+         self.open(Screen::WlanPassword);
+     }
+ }
+@@ -94,6 +95,7 @@ impl App {
+ mod tests {
+     use super::*;
+     use crate::app::testing::*;
++    use crate::zhuyin::Mode;
+     use crate::color::over;
+ 
+     #[test]
+@@ -179,6 +181,34 @@ mod tests {
+         assert_eq!((mark.speed.as_str(), mark.receiving, mark.sending), ("41.0", true, false));
+     }
+ 
++    #[test]
++    fn a_network_name_can_be_typed_in_zhuyin() {
++        let (f, i) = (fonts(), info());
++        let mut app = App::new(Screen::Home, W, H, PPD);
++        app.state.wlan = Some(Wlan { power: Power::On, networks: Vec::new(), joined: None });
++        app.act(Action::Open(Screen::Wlan), 0);
++        tap(&mut app, &f, &i, Action::AddNetwork);
++        assert_eq!(app.state.ime.mode, Mode::English, "a new name starts in English");
++        tap(&mut app, &f, &i, Action::Type(Cap::Ime));
++        assert_eq!(app.state.ime.mode, Mode::Zhuyin);
++        assert_eq!(app.state.layer, Layer::Zhuyin);
++        for ch in "ㄇㄚ".chars() {
++            tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
++        }
++        assert_eq!(app.state.adding.as_ref().unwrap().name, "", "the reading is only a preedit");
++        tap(&mut app, &f, &i, Action::Type(Cap::Char('ˊ')));
++        assert_eq!(app.state.ime.composing, "ㄇㄚˊ", "a tone key on the keyboard joins the preedit");
++        let frame = app.frame(&f, &i);
++        assert!(frame.hits.iter().any(|h| h.action == Action::Type(Cap::Char('ˊ'))), "the tone keys are tappable");
++        assert!(frame.hits.iter().any(|h| h.action == Action::Type(Cap::Char('ㄦ'))), "ㄦ sits on the function row");
++        assert!(frame.hits.iter().any(|h| h.action == Action::ImeCandidate(0)), "the candidate strip is tappable");
++        tap(&mut app, &f, &i, Action::ImeCandidate(0));
++        assert_eq!(app.state.adding.as_ref().unwrap().name, "麻");
++        tap(&mut app, &f, &i, Action::Type(Cap::Ime));
++        assert_eq!(app.state.ime.mode, Mode::English);
++        assert_eq!(app.state.layer, Layer::Letters);
++    }
++
+     #[test]
+     fn a_network_is_added_by_hand_with_its_name_protection_and_password() {
+         let (f, i) = (fonts(), info());
+diff --git a/crates/skyward-ui/src/lib.rs b/crates/skyward-ui/src/lib.rs
+index c9bd535..38422e0 100644
+--- a/crates/skyward-ui/src/lib.rs
++++ b/crates/skyward-ui/src/lib.rs
+@@ -22,6 +22,8 @@ pub mod term;
+ pub(crate) mod texts;
+ pub mod theme;
+ pub mod widgets;
++pub mod zhuyin;
++mod zhuyin_data;
+ 
+ pub use app::App;
+ pub use canvas::Canvas;
+diff --git a/crates/skyward-ui/src/pages.rs b/crates/skyward-ui/src/pages.rs
+index fee3424..14a8f4f 100644
+--- a/crates/skyward-ui/src/pages.rs
++++ b/crates/skyward-ui/src/pages.rs
+@@ -16,6 +16,7 @@ use crate::search;
+ use crate::term::{self, Term};
+ use crate::texts;
+ use crate::theme::Theme;
++use crate::zhuyin::Mode;
+ use crate::icons::{self, Icon};
+ use crate::widgets::{self, Caption, Detail, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
+ use skyward_info::{DeviceInfo, VERSION};
+@@ -695,7 +696,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
+     let bottom = match keys {
+         Keys::Letters => {
+             let top = m.h as f32 - widgets::keyboard_height(t);
+-            let caps = widgets::keyboard(&mut c, t, f, l, top, s.layer, s.key_held(), l.pick(texts::page::DECRYPT));
++            let caps = widgets::keyboard(&mut c, t, f, l, top, s.layer, s.key_held(), s.ime.mode.label(), l.pick(texts::page::DECRYPT));
+             if !checking {
+                 out.extend(caps.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
+             }
+@@ -1461,8 +1462,47 @@ pub fn wipe(cx: &Ctx) -> Frame {
+ /// is, and its keys as touch targets.
+ fn keyboard_hits(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, enter: &str, out: &mut Vec<Hit>) -> f32 {
+     let top = t.m.h as f32 - widgets::keyboard_height(t);
+-    let keys = widgets::keyboard(c, t, f, s.lang, top, s.layer, s.key_held(), enter);
++    let keys = widgets::keyboard(c, t, f, s.lang, top, s.layer, s.key_held(), s.ime.mode.label(), enter);
+     out.extend(keys.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
++    if s.ime.mode == Mode::Zhuyin {
++        let m = &t.m;
++        let row_h = m.dp(40.0);
++        let y = top - row_h - m.dp(2.0);
++        c.fill_rect(0.0, y, m.w as f32, row_h, t.pal.card);
++        // Tones live on the fourth keyboard row now; the whole strip is
++        // available for candidates.
++        let width = m.w as f32 - m.dp(8.0);
++        let count = s.ime.count();
++        if count == 0 {
++            if s.ime.composing() {
++                let label = format!("{} → 選字", s.ime.composing);
++                c.text_center(&f.body, &label, width / 2.0, y + row_h / 2.0, m.dp(16.0), t.pal.subtitle);
++            }
++        } else {
++            const CANDIDATES_PER_PAGE: usize = 6;
++            let paging = count > CANDIDATES_PER_PAGE;
++            let slots = if paging { CANDIDATES_PER_PAGE + 2 } else { CANDIDATES_PER_PAGE };
++            let offset = usize::from(paging);
++            let shown = CANDIDATES_PER_PAGE.min(count.saturating_sub(s.ime.page * CANDIDATES_PER_PAGE));
++            let cell = width / slots as f32;
++            for i in 0..shown {
++                let x = (i + offset) as f32 * cell;
++                let at = s.ime.page * CANDIDATES_PER_PAGE + i;
++                c.fill_round_rect(x + m.dp(2.0), y + m.dp(2.0), cell - m.dp(4.0), row_h - m.dp(4.0), m.dp(6.0), if i == 0 { t.pal.accent } else { t.pal.row_press });
++                let ch = s.ime.candidate(at).expect("a candidate is shown");
++                c.text_center(&f.heading, &ch.to_string(), x + cell / 2.0, y + row_h / 2.0, m.dp(20.0), t.pal.text);
++                out.push(Hit { rect: Rect::new(x, y, cell, row_h), action: Action::ImeCandidate(at) });
++            }
++            if paging {
++                for (i, (label, by)) in [("<", -1isize), (">", 1isize)].into_iter().enumerate() {
++                    let x = if i == 0 { 0.0 } else { (slots - 1) as f32 * cell };
++                    c.fill_round_rect(x + m.dp(2.0), y + m.dp(2.0), cell - m.dp(4.0), row_h - m.dp(4.0), m.dp(6.0), t.pal.row_press);
++                    c.text_center(&f.heading, label, x + cell / 2.0, y + row_h / 2.0, m.dp(18.0), t.pal.text);
++                    out.push(Hit { rect: Rect::new(x, y, cell, row_h), action: Action::ImePage(by) });
++                }
++            }
++        }
++    }
+     top
+ }
+ 
+diff --git a/crates/skyward-ui/src/surface.rs b/crates/skyward-ui/src/surface.rs
+index c49e8a8..c23a63f 100644
+--- a/crates/skyward-ui/src/surface.rs
++++ b/crates/skyward-ui/src/surface.rs
+@@ -59,6 +59,7 @@ impl SdeMode {
+ 
+ /// A mode's refresh rate: what the kernel computes, or the number the
+ /// mode's name ends in when the kernel gives none, as some Qualcomm modes do.
++#[cfg(target_os = "android")]
+ fn refresh(mode: &drm::control::Mode) -> u32 {
+     let told = mode.vrefresh();
+     if told > 0 {
+diff --git a/crates/skyward-ui/src/term.rs b/crates/skyward-ui/src/term.rs
+index cff26e7..9cd0522 100644
+--- a/crates/skyward-ui/src/term.rs
++++ b/crates/skyward-ui/src/term.rs
+@@ -94,7 +94,7 @@ impl Term {
+             // and the shell both take as erasing.
+             Cap::Backspace => vec![0x7f],
+             Cap::Enter => vec![b'\r'],
+-            Cap::Shift | Cap::Show(_) => {
++            Cap::Shift | Cap::Show(_) | Cap::Ime => {
+                 self.ctrl = ctrl;
+                 Vec::new()
+             }
+diff --git a/crates/skyward-ui/src/widgets.rs b/crates/skyward-ui/src/widgets.rs
+index e3eee32..24d149e 100644
+--- a/crates/skyward-ui/src/widgets.rs
++++ b/crates/skyward-ui/src/widgets.rs
+@@ -2775,6 +2775,8 @@ pub enum Layer {
+     Digits,
+     /// The rest of the ASCII symbols.
+     Symbols,
++    /// The zhuyin symbols, for typing Chinese by sound.
++    Zhuyin,
+ }
+ 
+ /// A key of the on-screen keyboard.
+@@ -2787,15 +2789,18 @@ pub enum Cap {
+     Enter,
+     /// Show another layer.
+     Show(Layer),
++    /// Switch the input method.
++    Ime,
+ }
+ 
+ /// The keys between the side keys of each row, per layer. Together the
+ /// digit and symbol layers hold every printable ASCII character.
+-fn rows(layer: Layer) -> [&'static str; 3] {
++fn rows(layer: Layer) -> [&'static str; 4] {
+     match layer {
+-        Layer::Letters | Layer::Shifted => ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
+-        Layer::Digits => ["1234567890", "-/:;()$&@\"", ".,?!'"],
+-        Layer::Symbols => ["[]{}#%^*+=", "_\\|~<>`", ".,?!'"],
++        Layer::Letters | Layer::Shifted => ["qwertyuiop", "asdfghjkl", "zxcvbnm", ""],
++        Layer::Digits => ["1234567890", "-/:;()$&@\"", ".,?!'", ""],
++        Layer::Symbols => ["[]{}#%^*+=", "_\\|~<>`", ".,?!'", ""],
++        Layer::Zhuyin => crate::zhuyin::ROWS,
+     }
+ }
+ 
+@@ -2823,7 +2828,7 @@ pub fn keyboard_height(t: &Theme) -> f32 {
+ /// key answers a touch, the gaps between keys shared out among their
+ /// neighbours.
+ #[allow(clippy::too_many_arguments)]
+-pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: Layer, pressed: Option<Cap>, enter: &str) -> Vec<(Rect, Cap)> {
++pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: Layer, pressed: Option<Cap>, ime: &str, enter: &str) -> Vec<(Rect, Cap)> {
+     let m = &t.m;
+     let w = m.w as f32;
+     let (panel, key, side, ink, shadow) = if t.dark {
+@@ -2832,56 +2837,118 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
+         (Rgba::rgb(224, 226, 231), Rgba::rgb(255, 255, 255), Rgba::rgb(193, 198, 207), Rgba::rgb(0, 0, 0), Rgba::rgb(138, 141, 147))
+     };
+     c.fill_rect(0.0, top, w, keyboard_height(t), panel);
+-    let (pad, gx, gy, kh) = (m.dp(KEYBOARD_PAD_X_DP), m.dp(KEY_GAP_X_DP), m.dp(KEY_GAP_Y_DP), m.dp(KEY_H_DP));
++    let zhuyin = layer == Layer::Zhuyin;
++    // Zhuyin uses four rows of ten symbols plus one function row, all inside
++    // the same panel height as the Latin keyboard.
++    let (pad, gx, gy, kh) = if zhuyin {
++        (m.dp(KEYBOARD_PAD_X_DP), m.dp(4.0), m.dp(8.0), m.dp(35.0))
++    } else {
++        (m.dp(KEYBOARD_PAD_X_DP), m.dp(KEY_GAP_X_DP), m.dp(KEY_GAP_Y_DP), m.dp(KEY_H_DP))
++    };
+     let kw = (w - pad * 2.0 - gx * 9.0) / 10.0;
+     let side_w = kw * 1.35;
+     let row_top = |r: usize| top + m.dp(KEYBOARD_TOP_DP) + r as f32 * (kh + gy);
+     let mut keys: Vec<(Rect, Cap)> = Vec::new();
+-    let [first, second, third] = rows(layer);
++    let mut corners: Vec<Option<char>> = Vec::new();
++    let [first, second, third, fourth] = rows(layer);
+     // Rows of plain keys are centred: the letters' second row sits half a
+     // key in, as on any phone keyboard.
+     let centred = |n: usize, width: f32| (w - (n as f32 * width + (n as f32 - 1.0) * gx)) / 2.0;
+-    for (r, row) in [first, second].iter().enumerate() {
+-        let n = row.chars().count();
+-        let x0 = centred(n, kw);
+-        for (k, ch) in row.chars().enumerate() {
+-            keys.push((Rect::new(x0 + k as f32 * (kw + gx), row_top(r), kw, kh), Cap::Char(ch)));
++    let fit = |n: usize| ((w - pad * 2.0 - (n as f32 - 1.0) * gx) / n as f32).min(kw);
++    if zhuyin {
++        let labels = crate::zhuyin::CORNERS;
++        for (r, row) in [first, second, third, fourth].iter().enumerate() {
++            let n = row.chars().count();
++            let width = fit(n);
++            let x0 = centred(n, width);
++            let mark: Vec<char> = labels[r].chars().collect();
++            for (k, ch) in row.chars().enumerate() {
++                keys.push((Rect::new(x0 + k as f32 * (width + gx), row_top(r), width, kh), Cap::Char(ch)));
++                corners.push(mark.get(k).copied());
++            }
++        }
++    } else {
++        for (r, row) in [first, second].iter().enumerate() {
++            let n = row.chars().count();
++            let x0 = centred(n, kw);
++            for (k, ch) in row.chars().enumerate() {
++                keys.push((Rect::new(x0 + k as f32 * (kw + gx), row_top(r), kw, kh), Cap::Char(ch)));
++                corners.push(None);
++            }
+         }
+     }
+     let (left, right) = (pad, w - pad - side_w);
+-    let shift = match layer {
+-        Layer::Letters | Layer::Shifted => Cap::Shift,
+-        Layer::Digits => Cap::Show(Layer::Symbols),
+-        Layer::Symbols => Cap::Show(Layer::Digits),
+-    };
+-    keys.push((Rect::new(left, row_top(2), side_w, kh), shift));
+-    let n = third.chars().count();
+-    let room = right - gx * 2.0 - (left + side_w + gx * 2.0);
+-    let mid_w = ((room - (n as f32 - 1.0) * gx) / n as f32).min(kw * 1.4);
+-    let x0 = centred(n, mid_w);
+-    for (k, ch) in third.chars().enumerate() {
+-        keys.push((Rect::new(x0 + k as f32 * (mid_w + gx), row_top(2), mid_w, kh), Cap::Char(ch)));
+-    }
+-    keys.push((Rect::new(right, row_top(2), side_w, kh), Cap::Backspace));
++    let bottom = if zhuyin { 4 } else { 2 };
++    if !zhuyin {
++        keys.push((Rect::new(left, row_top(bottom), side_w, kh), match layer {
++            Layer::Letters | Layer::Shifted => Cap::Shift,
++            Layer::Digits => Cap::Show(Layer::Symbols),
++            Layer::Symbols => Cap::Show(Layer::Digits),
++            Layer::Zhuyin => unreachable!(),
++        }));
++        corners.push(None);
++        let n = third.chars().count();
++        let room = right - gx * 2.0 - (left + side_w + gx * 2.0);
++        let mid_w = ((room - (n as f32 - 1.0) * gx) / n as f32).min(kw * 1.4);
++        let x0 = centred(n, mid_w);
++        for (k, ch) in third.chars().enumerate() {
++            keys.push((Rect::new(x0 + k as f32 * (mid_w + gx), row_top(2), mid_w, kh), Cap::Char(ch)));
++            corners.push(None);
++        }
++        keys.push((Rect::new(right, row_top(bottom), side_w, kh), Cap::Backspace));
++        corners.push(None);
++    }
++    // The Latin layers put their function row below the third letter row;
++    // zhuyin's four symbol rows mean the function row is the fifth one.
++    let fn_row = if zhuyin { bottom } else { bottom + 1 };
+     let switch = match layer {
+         Layer::Letters | Layer::Shifted => Cap::Show(Layer::Digits),
+         Layer::Digits | Layer::Symbols => Cap::Show(Layer::Letters),
++        Layer::Zhuyin => Cap::Show(Layer::Digits),
+     };
+     // The return key is as wide as its word takes, of the room the space
+     // bar can spare it.
+     let inset = m.dp(KEY_WORD_INSET_DP);
+     let enter_w = (c.text_width(&f.heading, enter, m.sub_px) + inset * 2.0).clamp(kw * 2.2, kw * 3.6);
+-    let space_x = left + side_w + gx + kw + gx;
+-    let space_w = w - pad - enter_w - gx - kw - gx - space_x;
+-    keys.push((Rect::new(left, row_top(3), side_w, kh), switch));
+-    keys.push((Rect::new(left + side_w + gx, row_top(3), kw, kh), Cap::Char(',')));
+-    keys.push((Rect::new(space_x, row_top(3), space_w, kh), Cap::Space));
+-    keys.push((Rect::new(space_x + space_w + gx, row_top(3), kw, kh), Cap::Char('.')));
+-    keys.push((Rect::new(w - pad - enter_w, row_top(3), enter_w, kh), Cap::Enter));
++    let ime_w = kw * 0.85;
++    let (switch_w, comma_w, er_w, back_w) = if zhuyin {
++        (kw * 1.15, kw * 0.7, kw * 0.85, kw * 1.15)
++    } else {
++        (side_w, kw, kw, kw)
++    };
++    let comma_x = if zhuyin { left + switch_w + gx } else { left + side_w + gx + ime_w + gx };
++    let ime_x = if zhuyin { comma_x + comma_w + gx } else { left + side_w + gx };
++    let space_x = if zhuyin { ime_x + ime_w + gx } else { comma_x + kw + gx };
++    let tail = if zhuyin { enter_w + gx + back_w + gx + er_w + m.dp(20.0) } else { enter_w + gx + kw + gx };
++    let space_end = w - pad - tail;
++    let space_w = space_end - space_x;
++
++    keys.push((Rect::new(left, row_top(fn_row), switch_w, kh), switch));
++    corners.push(None);
++    if !zhuyin {
++        keys.push((Rect::new(ime_x, row_top(fn_row), ime_w, kh), Cap::Ime));
++        corners.push(None);
++    }
++    keys.push((Rect::new(comma_x, row_top(fn_row), comma_w, kh), Cap::Char(',')));
++    corners.push(None);
++    if zhuyin {
++        keys.push((Rect::new(ime_x, row_top(fn_row), ime_w, kh), Cap::Ime));
++        corners.push(None);
++    }
++    keys.push((Rect::new(space_x, row_top(fn_row), space_w, kh), Cap::Space));
++    corners.push(None);
++    keys.push((Rect::new(space_end, row_top(fn_row), er_w, kh), if zhuyin { Cap::Char('ㄦ') } else { Cap::Char('.') }));
++    corners.push(None);
++    if zhuyin {
++        keys.push((Rect::new(space_end + er_w + gx, row_top(fn_row), back_w, kh), Cap::Backspace));
++        corners.push(None);
++    }
++    keys.push((Rect::new(w - pad - enter_w, row_top(fn_row), enter_w, kh), Cap::Enter));
++    corners.push(None);
+ 
+     let radius = m.dp(KEY_RADIUS_DP);
+     let glyph_px = m.dp(21.0);
+-    for &(r, cap) in &keys {
++    for (index, &(r, cap)) in keys.iter().enumerate() {
+         let plain = matches!(cap, Cap::Char(_) | Cap::Space);
+         let base = match cap {
+             Cap::Enter => t.pal.accent,
+@@ -2899,12 +2966,16 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
+             Cap::Char(ch) => {
+                 let label = if layer == Layer::Shifted { ch.to_ascii_uppercase() } else { ch };
+                 c.text_center(&f.heading, &label.to_string(), cx, cy, glyph_px, ink);
++                if let Some(mark) = corners.get(index).copied().flatten() {
++                    c.text_center(&f.body, &mark.to_string(), r.x + r.w - m.dp(9.0), r.y + m.dp(8.0), m.dp(9.0), mix(ink, base, 0.35));
++                }
+             }
+             Cap::Space => c.text_center_in(&f.body, l.pick(texts::keyboard::SPACE), cx, cy, m.sub_px, ink, r.w - inset * 2.0),
+             Cap::Enter => c.text_center_in(&f.heading, enter, cx, cy, m.sub_px, Rgba::rgb(255, 255, 255), r.w - inset * 2.0),
+             Cap::Show(Layer::Digits) => c.text_center(&f.heading, "123", cx, cy, m.sub_px, ink),
+             Cap::Show(Layer::Symbols) => c.text_center(&f.heading, "#+=", cx, cy, m.sub_px, ink),
+             Cap::Show(_) => c.text_center(&f.heading, "abc", cx, cy, m.sub_px, ink),
++            Cap::Ime => c.text_center(&f.heading, ime, cx, cy, m.sub_px, ink),
+             Cap::Shift => {
+                 // An upward arrow, solid while the next letter is a capital.
+                 let s = m.dp(9.0);
+@@ -3425,8 +3496,8 @@ mod tests {
+         let enter = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Enter).unwrap().0;
+         let space = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Space).unwrap().0;
+         let top = 2608.0 - keyboard_height(&t);
+-        let plain = keyboard(&mut c, &t, &f, Lang::En, top, Layer::Letters, None, "Join");
+-        let wide = keyboard(&mut c, &t, &f, Lang::Ru, top, Layer::Letters, None, "Расшифровка");
++        let plain = keyboard(&mut c, &t, &f, Lang::En, top, Layer::Letters, None, "EN", "Join");
++        let wide = keyboard(&mut c, &t, &f, Lang::Ru, top, Layer::Letters, None, "EN", "Расшифровка");
+         assert!(enter(&wide).w > enter(&plain).w && space(&wide).w < space(&plain).w);
+         assert_eq!(enter(&wide).x + enter(&wide).w, enter(&plain).x + enter(&plain).w, "from the same right end");
+         assert!(space(&wide).w > enter(&wide).w, "and the space bar stays the widest key");
+@@ -3454,7 +3525,7 @@ mod tests {
+             let enters =
+                 [texts::page::DECRYPT, texts::wlan::CONNECT, texts::common::DONE, texts::search::SEARCH, texts::keyboard::ENTER, texts::keyboard::NEW_LINE];
+             for enter in enters {
+-                keyboard(&mut c, &t, &f, l, 1000.0, Layer::Letters, None, l.pick(enter));
++                keyboard(&mut c, &t, &f, l, 1000.0, Layer::Letters, None, "EN", l.pick(enter));
+             }
+             keypad(&mut c, &t, &f, l, 1000.0, None);
+             let slides: Vec<&str> = file["confirm"].as_table().unwrap().values().map(|text| text.as_str().unwrap()).collect();
+diff --git a/crates/skyward-ui/src/zhuyin.rs b/crates/skyward-ui/src/zhuyin.rs
+new file mode 100755
+index 0000000..bd6f536
+--- /dev/null
++++ b/crates/skyward-ui/src/zhuyin.rs
+@@ -0,0 +1,201 @@
++//! 注音输入法的最小状态：预拼的注音符号、按读音查出的候选汉字，以及提交。
++//! 默认不启用；英文模式完全走原来的键盘路径。
++
++use crate::zhuyin_data;
++
++pub use zhuyin_data::ROWS;
++pub use zhuyin_data::CORNERS;
++
++/// 键盘当前的输入方式。最小版只做英文和注音，拼音沿用同一套状态机。
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
++pub enum Mode {
++    /// 按键直接写进文字字段，和加入输入法之前一样。
++    #[default]
++    English,
++    /// 按键先组成注音读音，再从候选里选字。
++    Zhuyin,
++}
++
++impl Mode {
++    /// 键盘上的短标签。
++    pub fn label(self) -> &'static str {
++        match self {
++            Mode::English => "EN",
++            Mode::Zhuyin => "注",
++        }
++    }
++
++    /// 切到下一个输入方式。
++    pub fn next(self) -> Self {
++        match self {
++            Mode::English => Mode::Zhuyin,
++            Mode::Zhuyin => Mode::English,
++        }
++    }
++}
++
++/// 输入法状态。不写进设置，只在运行时保留，切页时重置。
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct Ime {
++    pub mode: Mode,
++    /// 已经按下、还没有选字的注音符号。
++    pub composing: String,
++    /// 候选显示到第几页，每页十个。
++    pub page: usize,
++}
++
++/// 这个字符是不是键盘上的注音符号。
++pub fn is_zhuyin(ch: char) -> bool {
++    ('ㄅ'..='ㄩ').contains(&ch)
++}
++
++/// 这个字符是不是声调键。
++pub fn is_tone(ch: char) -> bool {
++    zhuyin_data::TONES.contains(ch)
++}
++
++impl Ime {
++    /// 当前读音的候选汉字，按常用度排序。
++    pub fn candidates(&self) -> &'static str {
++        if self.mode == Mode::Zhuyin {
++            zhuyin_data::lookup(&self.composing)
++        } else {
++            ""
++        }
++    }
++
++    /// 候选个数。
++    pub fn count(&self) -> usize {
++        self.candidates().chars().count()
++    }
++
++    /// 第 `i` 个候选汉字。
++    pub fn candidate(&self, i: usize) -> Option<char> {
++        self.candidates().chars().nth(i)
++    }
++
++    /// 按下一个注音符号，回到候选第一页。
++    pub fn push(&mut self, ch: char) {
++        if is_zhuyin(ch) || is_tone(ch) {
++            self.composing.push(ch);
++            self.page = 0;
++        }
++    }
++
++    /// 删掉最后一个注音符号；已经没有预拼时返回 false。
++    pub fn pop(&mut self) -> bool {
++        if self.composing.pop().is_some() {
++            self.page = 0;
++            true
++        } else {
++            false
++        }
++    }
++
++    /// 提交第一个候选，清空预拼。没有候选时返回 None。
++    pub fn commit(&mut self) -> Option<char> {
++        let first = self.candidate(0);
++        self.reset();
++        first
++    }
++
++    /// 提交指定的候选，清空预拼。
++    pub fn take(&mut self, i: usize) -> Option<char> {
++        let chosen = self.candidate(i);
++        self.reset();
++        chosen
++    }
++
++    /// 翻候选页，页数为零时不翻。
++    pub fn turn(&mut self, by: isize) {
++        let pages = self.count().div_ceil(10);
++        if pages > 0 {
++            self.page = (self.page as isize + by).rem_euclid(pages as isize) as usize;
++        }
++    }
++
++    /// 清空预拼和候选页。
++    pub fn reset(&mut self) {
++        self.composing.clear();
++        self.page = 0;
++    }
++
++    /// 切换输入方式；切走之前先清空预拼。
++    pub fn switch(&mut self) {
++        self.reset();
++        self.mode = self.mode.next();
++    }
++
++    /// 是否有正在预拼的内容。
++    pub fn composing(&self) -> bool {
++        !self.composing.is_empty()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn english_is_the_default() {
++        let ime = Ime::default();
++        assert_eq!(ime.mode, Mode::English);
++        assert_eq!(ime.candidates(), "");
++    }
++
++    #[test]
++    fn the_keyboard_rows_match_qwerty_labels() {
++        assert_eq!(zhuyin_data::ROWS[0].chars().count(), 10);
++        assert_eq!(zhuyin_data::ROWS[1].chars().count(), 10);
++        assert_eq!(zhuyin_data::ROWS[2].chars().count(), 10);
++        assert_eq!(zhuyin_data::ROWS[3].chars().count(), 10);
++        for (row, marks) in ROWS.iter().zip(CORNERS.iter()) {
++            assert_eq!(row.chars().count(), marks.chars().count());
++        }
++        assert_eq!(zhuyin_data::ROWS[1], "ㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣ");
++        assert_eq!(zhuyin_data::ROWS[0].chars().nth(1), Some('ㄉ'), "key 2 is ㄉ");
++        assert_eq!(zhuyin_data::ROWS[3], "ㄈㄌㄏㄒㄖㄙㄩㄝㄡㄥ");
++    }
++
++    #[test]
++    fn zhuyin_keys_find_characters_and_commit() {
++        let mut ime = Ime { mode: Mode::Zhuyin, ..Ime::default() };
++        for ch in "ㄓㄨㄥ".chars() {
++            ime.push(ch);
++        }
++        assert_eq!(ime.composing, "ㄓㄨㄥ");
++        assert!(ime.candidates().starts_with('中'), "{:?}", &ime.candidates()[..4]);
++        assert_eq!(ime.commit(), Some('中'));
++        assert!(!ime.composing());
++    }
++
++    #[test]
++    fn backspace_first_erases_the_composition() {
++        let mut ime = Ime { mode: Mode::Zhuyin, ..Ime::default() };
++        ime.push('ㄋ');
++        assert!(ime.pop());
++        assert!(!ime.composing());
++        assert!(!ime.pop());
++    }
++
++    #[test]
++    fn a_tone_narrows_the_candidates() {
++        let mut ime = Ime { mode: Mode::Zhuyin, ..Ime::default() };
++        for ch in "ㄓㄨㄥˉ".chars() {
++            ime.push(ch);
++        }
++        assert_eq!(ime.composing, "ㄓㄨㄥˉ");
++        assert!(ime.candidates().starts_with('中'), "{:?}", &ime.candidates()[..4]);
++    }
++
++    #[test]
++    fn switching_resets_the_composition() {
++        let mut ime = Ime { mode: Mode::Zhuyin, ..Ime::default() };
++        ime.push('ㄅ');
++        ime.switch();
++        assert_eq!(ime.mode, Mode::English);
++        assert!(!ime.composing());
++        ime.switch();
++        assert_eq!(ime.mode, Mode::Zhuyin);
++    }
++}
+diff --git a/crates/skyward-ui/src/zhuyin_data.rs b/crates/skyward-ui/src/zhuyin_data.rs
+new file mode 100644
+index 0000000..275def1
+--- /dev/null
++++ b/crates/skyward-ui/src/zhuyin_data.rs
+@@ -0,0 +1,1716 @@
++//! 注音输入法的单字候选表，由 Unicode Unihan 16.0 生成。
++//! 数据来源：kMandarin（读音与声调）、kHanyuPinlu（字频）、kTGHZ2013、kXHC1983。
++//! Unicode, Inc. Unihan Database，遵守 Unicode Terms of Use。
++//! 生成脚本：tools/gen_zhuyin.py。候选按字频降序排列；声调符号附在读音末尾。
++
++/// 大千式（标准）注音键盘，每排十键，角标是对应的 QWERTY 键。
++/// 声调 3=ˇ 4=ˋ 6=ˊ 7=˙；ㄦ 在底排功能行；一声是空格。
++pub const ROWS: [&str; 4] = [
++    "ㄅㄉˇˋㄓˊ˙ㄚㄞㄢ",
++    "ㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣ",
++    "ㄇㄋㄎㄑㄕㄘㄨㄜㄠㄤ",
++    "ㄈㄌㄏㄒㄖㄙㄩㄝㄡㄥ",
++];
++
++/// 每键右上角的小字，对应大千注音键盘的 QWERTY 位置。
++pub const CORNERS: [&str; 4] = [
++    "1234567890",
++    "qwertyuiop",
++    "asdfghjkl;",
++    "zxcvbnm,./",
++];
++
++/// 五个声调键；阴平ˉ、阳平ˊ、上声ˇ、去声ˋ、轻声˙。
++pub const TONES: &str = "ˉˊˇˋ˙";
++
++/// 每个读音对应的候选汉字；带声调的键是精确查表，不带声调的是不分调的汇总。
++/// 键已排序，可二分查找。
++pub const CANDIDATES: &[(&str, &str)] = &[
++    ("ㄅㄚ", "把吧罢罷八爸巴拔扒霸叭坝壩笆岜捌朳灞疤粑耙胈芭菝跋钯靶魃鲃鲅妭羓蚆夿峇欛茇覇豝鼥"),
++    ("ㄅㄚˇ", "把钯靶"),
++    ("ㄅㄚˉ", "八巴扒叭笆岜捌朳疤粑芭鲃羓蚆夿峇豝"),
++    ("ㄅㄚˊ", "拔胈菝跋魃妭茇鼥"),
++    ("ㄅㄚˋ", "罢罷爸霸坝壩灞耙鲅欛覇"),
++    ("ㄅㄚ˙", "吧"),
++    ("ㄅㄛ", "玻剥剝播伯博波薄脖拨撥勃膊搏驳駁卜柏簸舶跛亳僰哱啵啵嶓帛擘檗欂浡渤砵礴箔菠蕃袯踣钵钹铂镈饽鲌鹁馞盋簙缽蔔襏襮馎駮髆鱍"),
++    ("ㄅㄛˇ", "簸跛"),
++    ("ㄅㄛˉ", "玻剥剝播波拨撥哱啵嶓砵菠蕃钵饽盋缽鱍"),
++    ("ㄅㄛˊ", "伯博薄脖勃膊搏驳駁柏舶亳僰帛欂浡渤礴箔袯踣钹铂镈鲌鹁馞簙蔔襏襮馎駮髆"),
++    ("ㄅㄛˋ", "擘檗"),
++    ("ㄅㄛ˙", "卜啵"),
++    ("ㄅㄞ", "百白摆擺败敗拜柏掰佰捭稗栢襬韛"),
++    ("ㄅㄞˇ", "百摆擺柏佰捭栢襬"),
++    ("ㄅㄞˉ", "掰"),
++    ("ㄅㄞˊ", "白"),
++    ("ㄅㄞˋ", "败敗拜稗韛"),
++    ("ㄅㄟ", "被备備北背倍悲杯辈輩碑贝貝呗唄卑狈狽孛悖惫棓椑焙碚糒蓓褙邶鐾钡鞁鞴鹎琲俻憊揹桮盃誖"),
++    ("ㄅㄟˇ", "北"),
++    ("ㄅㄟˉ", "悲杯碑卑椑鹎揹桮盃"),
++    ("ㄅㄟˋ", "被备備背倍辈輩贝貝狈狽孛悖惫棓焙碚糒蓓褙邶鐾钡鞁鞴琲俻憊誖"),
++    ("ㄅㄟ˙", "呗唄"),
++    ("ㄅㄠ", "报報保包抱宝寶爆暴胞饱飽薄堡豹雹孢枹煲苞葆褒褓趵鲍鸨龅寳緥菢虣襃鉋鑤"),
++    ("ㄅㄠˇ", "保宝寶饱飽堡葆褓鸨寳緥"),
++    ("ㄅㄠˉ", "包胞孢枹煲苞褒龅襃"),
++    ("ㄅㄠˊ", "薄雹"),
++    ("ㄅㄠˋ", "报報抱爆暴豹趵鲍菢虣鉋鑤"),
++    ("ㄅㄢ", "办辦半般板班搬伴版拌瓣扮扳颁頒坂攽斑柈湴瘢癍绊钣阪靽昄坢舨蝂闆"),
++    ("ㄅㄢˇ", "板版坂钣阪昄舨蝂闆"),
++    ("ㄅㄢˉ", "般班搬扳颁頒攽斑瘢癍"),
++    ("ㄅㄢˋ", "办辦半伴拌瓣扮柈湴绊靽坢"),
++    ("ㄅㄣ", "本奔笨倴坋坌栟犇畚苯贲锛逩"),
++    ("ㄅㄣˇ", "本畚苯"),
++    ("ㄅㄣˉ", "奔栟犇贲锛"),
++    ("ㄅㄣˋ", "笨倴坋坌逩"),
++    ("ㄅㄤ", "帮幫膀棒绑綁傍榜磅邦梆塝搒棓浜蒡蚌谤镑玤牓稖艕蜯髈"),
++    ("ㄅㄤˇ", "膀绑綁榜牓髈"),
++    ("ㄅㄤˉ", "帮幫邦梆浜"),
++    ("ㄅㄤˋ", "棒傍磅塝搒棓蒡蚌谤镑玤稖艕蜯"),
++    ("ㄅㄥ", "甭蹦崩绷繃繃泵嘣琫甏祊迸镚菶鞛"),
++    ("ㄅㄥˇ", "繃琫菶鞛"),
++    ("ㄅㄥˉ", "崩绷繃嘣祊"),
++    ("ㄅㄥˊ", "甭"),
++    ("ㄅㄥˋ", "蹦泵甏迸镚"),
++    ("ㄅㄧ", "比必笔筆鼻避壁毕畢闭閉逼臂彼蔽币幣碧毙斃鄙痹痺俾俾匕吡哔妣婢嬖庇庳弊弼愎敝毖沘滗濞狴珌璧畀皕秕筚箅篦舭苾荜荸萆蓖薜裨襞觱诐赑跸邲铋陛髀鲾佖咇坒芘馝佊偪嗶奰屄弻愊梐湢潷煏獘笓篳粃腷蓽蹕躃躄饆髲"),
++    ("ㄅㄧˇ", "比笔筆彼鄙俾匕吡妣沘秕舭芘佊粃"),
++    ("ㄅㄧˉ", "逼鲾偪屄"),
++    ("ㄅㄧˊ", "鼻荸"),
++    ("ㄅㄧˋ", "必避壁毕畢闭閉臂蔽币幣碧毙斃痹痺俾哔婢嬖庇庳弊弼愎敝毖滗濞狴珌璧畀皕筚箅篦苾荜萆蓖薜裨襞觱诐赑跸邲铋陛髀佖咇坒馝嗶奰弻愊梐湢潷煏獘笓篳腷蓽蹕躃躄饆髲"),
++    ("ㄅㄧㄝ", "别別憋瘪癟蹩鳖癿彆鼈"),
++    ("ㄅㄧㄝˇ", "瘪癟"),
++    ("ㄅㄧㄝˉ", "憋鳖鼈"),
++    ("ㄅㄧㄝˊ", "别別蹩癿"),
++    ("ㄅㄧㄝˋ", "彆"),
++    ("ㄅㄧㄠ", "表标標俵婊幖彪摽摽杓瀌熛瘭膘藨裱镖镳飑飙骠鳔儦脿脿蔈骉滮猋穮臕錶飇飈"),
++    ("ㄅㄧㄠˇ", "表婊裱脿錶"),
++    ("ㄅㄧㄠˉ", "标標幖彪摽杓瀌熛瘭膘藨镖镳飑飙骠儦脿蔈骉滮猋穮臕飇飈"),
++    ("ㄅㄧㄠˋ", "俵摽鳔"),
++    ("ㄅㄧㄢ", "边邊变變便遍编編辩辯扁辫辮辨鞭匾蝙卞弁忭抃昪汴煸砭碥笾苄萹萹褊贬鳊徧惼稨窆籩缏艑藊鯾"),
++    ("ㄅㄧㄢˇ", "扁匾碥萹褊贬惼稨窆藊"),
++    ("ㄅㄧㄢˉ", "边邊编編鞭蝙煸砭笾萹鳊籩鯾"),
++    ("ㄅㄧㄢˋ", "变變便遍辩辯辫辮辨卞弁忭抃昪汴苄徧缏艑"),
++    ("ㄅㄧㄣ", "滨濱宾賓傧彬摈斌槟殡濒玢缤膑豳邠镔髌鬓儐擯梹檳殯繽臏賔鑌髕髩鬢"),
++    ("ㄅㄧㄣˉ", "滨濱宾賓傧彬斌槟濒玢缤豳邠镔儐梹檳繽賔鑌"),
++    ("ㄅㄧㄣˋ", "摈殡膑髌鬓擯殯臏髕髩鬢"),
++    ("ㄅㄧㄥ", "并病兵冰饼餅丙柄摒昺炳秉邴禀蛃並併昞氷稟竝鞞"),
++    ("ㄅㄧㄥˇ", "饼餅丙柄昺炳秉邴禀蛃昞稟鞞"),
++    ("ㄅㄧㄥˉ", "兵冰氷"),
++    ("ㄅㄧㄥˋ", "并病摒並併竝"),
++    ("ㄅㄨ", "不部步布补補捕怖卜哺埠卟埔晡瓿簿逋醭钚埗蔀佈吥峬庯篰"),
++    ("ㄅㄨˇ", "补補捕卜哺卟"),
++    ("ㄅㄨˉ", "晡逋峬庯"),
++    ("ㄅㄨˊ", "醭"),
++    ("ㄅㄨˋ", "不部步布怖埠埔瓿簿钚埗蔀佈吥篰"),
++    ("ㄆㄚ", "怕爬啪趴帕杷潖琶筢耙葩舥帊掱"),
++    ("ㄆㄚˉ", "啪趴葩舥"),
++    ("ㄆㄚˊ", "爬杷潖琶筢耙掱"),
++    ("ㄆㄚˋ", "怕帕帊"),
++    ("ㄆㄛ", "破迫坡婆颇頗頗泼潑泊剖魄叵桲珀皤笸粕鄱酦钋钷醱鏺"),
++    ("ㄆㄛˇ", "頗剖叵笸钷"),
++    ("ㄆㄛˉ", "坡颇頗泼潑泊酦钋鏺"),
++    ("ㄆㄛˊ", "婆皤鄱"),
++    ("ㄆㄛˋ", "破迫魄珀粕醱"),
++    ("ㄆㄛ˙", "桲"),
++    ("ㄆㄞ", "派排拍牌徘湃俳哌簰蒎廹棑"),
++    ("ㄆㄞˇ", "廹"),
++    ("ㄆㄞˉ", "拍"),
++    ("ㄆㄞˊ", "排牌徘俳簰棑"),
++    ("ㄆㄞˋ", "派湃哌蒎"),
++    ("ㄆㄟ", "配培陪呸佩赔賠沛帔旆胚衃裴辔醅锫霈斾毰珮肧"),
++    ("ㄆㄟˉ", "呸胚衃醅肧"),
++    ("ㄆㄟˊ", "培陪赔賠裴锫毰"),
++    ("ㄆㄟˋ", "配佩沛帔旆辔霈斾珮"),
++    ("ㄆㄠ", "跑炮泡抛拋袍咆刨匏庖狍疱脬奅皰砲礮麅"),
++    ("ㄆㄠˇ", "跑"),
++    ("ㄆㄠˉ", "抛拋脬"),
++    ("ㄆㄠˊ", "袍咆刨匏庖狍麅"),
++    ("ㄆㄠˋ", "炮泡疱奅皰砲礮"),
++    ("ㄆㄡ", "剖抔掊裒"),
++    ("ㄆㄡˉ", "剖"),
++    ("ㄆㄡˊ", "抔掊裒"),
++    ("ㄆㄢ", "判盘盤盼叛攀畔槃泮潘爿磐磻蟠袢襻蹒拚縏蹣鋬鞶"),
++    ("ㄆㄢˉ", "攀潘"),
++    ("ㄆㄢˊ", "盘盤槃爿磐磻蟠蹒縏蹣鞶"),
++    ("ㄆㄢˋ", "判盼叛畔泮袢襻拚鋬"),
++    ("ㄆㄣ", "盆喷噴湓"),
++    ("ㄆㄣˉ", "喷噴"),
++    ("ㄆㄣˊ", "盆湓"),
++    ("ㄆㄤ", "旁胖乓庞龐彷滂耪螃逄雱鳑嗙徬肨胮霶"),
++    ("ㄆㄤˇ", "耪嗙"),
++    ("ㄆㄤˉ", "乓滂雱胮霶"),
++    ("ㄆㄤˊ", "旁庞龐彷螃逄鳑徬"),
++    ("ㄆㄤˋ", "胖肨"),
++    ("ㄆㄥ", "朋碰捧棚膨怦蓬篷砰澎嘭堋弸彭抨椪烹硼芃蟛鹏淜匉掽踫鬅"),
++    ("ㄆㄥˇ", "捧"),
++    ("ㄆㄥˉ", "怦砰嘭抨烹匉"),
++    ("ㄆㄥˊ", "朋棚膨蓬篷澎堋弸彭硼芃蟛鹏淜鬅"),
++    ("ㄆㄥˋ", "碰椪掽踫"),
++    ("ㄆㄧ", "批皮披脾匹疲辟屁譬坯劈啤丕仳伾僻噼嚭圮埤媲枇毗淠澼狉琵甓痞癖睥砒纰罴蚍蜱貔邳郫铍陂陴霹鲏鼙芘苉噽庀悂擗毘狓疋羆膍錍闢"),
++    ("ㄆㄧˇ", "匹仳嚭圮痞癖苉噽庀擗疋"),
++    ("ㄆㄧˉ", "批披坯劈丕伾噼狉砒纰邳霹悂錍"),
++    ("ㄆㄧˊ", "皮脾疲啤埤枇毗琵罴蚍蜱貔郫铍陂陴鲏鼙芘毘狓羆膍"),
++    ("ㄆㄧˋ", "辟屁譬僻媲淠澼甓睥闢"),
++    ("ㄆㄧㄝ", "瞥撇氕苤嫳"),
++    ("ㄆㄧㄝˇ", "苤"),
++    ("ㄆㄧㄝˉ", "瞥撇氕"),
++    ("ㄆㄧㄝˋ", "嫳"),
++    ("ㄆㄧㄠ", "票飘飄漂瓢剽剽嘌嫖殍瞟缥薸螵蔈僄慓闝飃"),
++    ("ㄆㄧㄠˇ", "殍瞟"),
++    ("ㄆㄧㄠˉ", "飘飄剽缥螵慓飃"),
++    ("ㄆㄧㄠˊ", "瓢嫖薸闝"),
++    ("ㄆㄧㄠˋ", "票漂剽嘌蔈僄"),
++    ("ㄆㄧㄢ", "片篇偏骗騙楩犏翩胼谝蹁骈跰騗"),
++    ("ㄆㄧㄢˇ", "谝"),
++    ("ㄆㄧㄢˉ", "篇偏犏翩"),
++    ("ㄆㄧㄢˊ", "楩胼蹁骈跰"),
++    ("ㄆㄧㄢˋ", "片骗騙騗"),
++    ("ㄆㄧㄣ", "品拼贫貧频頻姘嫔牝玭聘颦嚬嬪榀蠙"),
++    ("ㄆㄧㄣˇ", "品榀"),
++    ("ㄆㄧㄣˉ", "拼姘"),
++    ("ㄆㄧㄣˊ", "贫貧频頻嫔玭颦嚬嬪蠙"),
++    ("ㄆㄧㄣˋ", "牝聘"),
++    ("ㄆㄧㄥ", "平评評凭憑瓶苹蘋乒屏俜坪娉帡枰洴萍鲆泙涄玶荓蚲凴幈缾蓱"),
++    ("ㄆㄧㄥˉ", "乒俜娉涄"),
++    ("ㄆㄧㄥˊ", "平评評凭憑瓶苹蘋屏坪帡枰洴萍鲆泙玶荓蚲凴幈缾蓱"),
++    ("ㄆㄨ", "普扑撲铺鋪朴葡脯瀑菩仆匍噗圃曝氆浦溥潽濮璞莆蒱蒲谱蹼酺镤镨墣穙僕舖"),
++    ("ㄆㄨˇ", "普朴圃氆浦溥谱蹼镨"),
++    ("ㄆㄨˉ", "扑撲仆噗潽"),
++    ("ㄆㄨˊ", "葡脯菩匍濮璞莆蒱蒲酺镤墣穙僕"),
++    ("ㄆㄨˋ", "铺鋪瀑曝舖"),
++    ("ㄇ", "呒呣"),
++    ("ㄇˊ", "呒呣"),
++    ("ㄇㄚ", "吗嗎妈媽马馬嘛骂罵麻码碼蚂螞蟆孖杩玛祃犸蔴蟇"),
++    ("ㄇㄚˇ", "马馬码碼蚂螞玛犸"),
++    ("ㄇㄚˉ", "妈媽孖"),
++    ("ㄇㄚˊ", "麻蟆蔴蟇"),
++    ("ㄇㄚˋ", "骂罵杩祃"),
++    ("ㄇㄚ˙", "吗嗎嘛"),
++    ("ㄇㄛ", "万模摸默漠磨膜魔末墨抹莫寞陌沫摩蘑嫫嬷摹殁瘼秣耱茉蓦谟貊貘镆靺馍麽藦劘妺獏眽礳饝"),
++    ("ㄇㄛˇ", "抹"),
++    ("ㄇㄛˉ", "摸"),
++    ("ㄇㄛˊ", "模磨膜魔摩蘑嫫嬷摹谟馍麽藦劘饝"),
++    ("ㄇㄛˋ", "万默漠末墨莫寞陌沫殁瘼秣耱茉蓦貊貘镆靺妺獏眽礳"),
++    ("ㄇㄜ", "么麼嚜"),
++    ("ㄇㄜ˙", "么麼嚜"),
++    ("ㄇㄞ", "买買卖賣麦麥脉脈埋迈邁劢荬霾唛鿏勱蕒衇霡霢"),
++    ("ㄇㄞˇ", "买買荬蕒"),
++    ("ㄇㄞˊ", "埋霾"),
++    ("ㄇㄞˋ", "卖賣麦麥脉脈迈邁劢唛鿏勱衇霡霢"),
++    ("ㄇㄟ", "没沒每美煤妹眉梅霉昧枚镁鎂酶黴媒媚寐嵋楣浼渼湄玫莓袂郿镅魅鹛媄瑂娒楳槑沬猸痗禖穈脄脢苺"),
++    ("ㄇㄟˇ", "每美镁鎂浼渼媄"),
++    ("ㄇㄟˊ", "没沒煤眉梅霉枚酶黴媒嵋楣湄玫莓郿镅鹛瑂娒楳槑猸禖穈脄脢苺"),
++    ("ㄇㄟˋ", "妹昧媚寐袂魅沬痗"),
++    ("ㄇㄠ", "毛矛帽冒貌猫貓贸貿茂茅髦牦犛卯峁懋旄昴泖瑁眊瞀耄芼茆蝥蟊袤鄚铆锚楙冇媢毷氂皃酕髳"),
++    ("ㄇㄠˇ", "卯峁昴泖铆冇"),
++    ("ㄇㄠˉ", "猫貓"),
++    ("ㄇㄠˊ", "毛矛茅髦牦犛旄茆蝥蟊锚氂酕髳"),
++    ("ㄇㄠˋ", "帽冒貌贸貿茂懋瑁眊瞀耄芼袤鄚楙媢毷皃"),
++    ("ㄇㄡ", "某谋謀侔哞牟眸缪蛑鍪麰"),
++    ("ㄇㄡˇ", "某"),
++    ("ㄇㄡˉ", "哞"),
++    ("ㄇㄡˊ", "谋謀侔牟眸缪蛑鍪麰"),
++    ("ㄇㄢ", "满滿慢漫馒饅瞒瞞墁嫚幔曼缦蔓蛮螨谩镘鞔颟鬘鳗槾熳蟎蠻蹣顢"),
++    ("ㄇㄢˇ", "满滿螨蟎"),
++    ("ㄇㄢˉ", "嫚颟"),
++    ("ㄇㄢˊ", "馒饅瞒瞞蛮鞔鬘鳗蠻蹣顢"),
++    ("ㄇㄢˋ", "慢漫墁幔曼缦蔓谩镘槾熳"),
++    ("ㄇㄣ", "们們门門闷悶懑扪焖钔呇懣璊"),
++    ("ㄇㄣˊ", "门門扪钔璊"),
++    ("ㄇㄣˋ", "闷悶懑焖呇懣"),
++    ("ㄇㄣ˙", "们們"),
++    ("ㄇㄤ", "忙茫盲芒氓厖尨杧漭牤牻硭莽邙蟒蠎铓"),
++    ("ㄇㄤˇ", "漭莽蟒蠎"),
++    ("ㄇㄤˉ", "牤"),
++    ("ㄇㄤˊ", "忙茫盲芒氓厖尨杧牻硭邙铓"),
++    ("ㄇㄥ", "猛梦夢盟蒙朦勐孟幪懵檬獴甍瞢礞艋艨萌虻蜢蠓锰鹲懜曚濛甿矇蝱"),
++    ("ㄇㄥˇ", "猛勐懵獴艋蜢蠓锰懜"),
++    ("ㄇㄥˊ", "盟蒙朦幪檬甍瞢礞艨萌虻鹲曚濛甿矇蝱"),
++    ("ㄇㄥˋ", "梦夢孟"),
++    ("ㄇㄧ", "米密秘迷蜜眯瞇弥彌泌咪嘧宓幂弭敉汨洣猕祕祢糜縻脒芈蘼觅谜谧醚醾靡麋冪幎沵濔瀰獼禰覔醿釄"),
++    ("ㄇㄧˇ", "米弭敉洣脒芈沵濔"),
++    ("ㄇㄧˉ", "眯瞇咪"),
++    ("ㄇㄧˊ", "迷弥彌猕祢糜縻蘼谜醚醾靡麋瀰獼禰醿釄"),
++    ("ㄇㄧˋ", "密秘蜜泌嘧宓幂汨祕觅谧冪幎覔"),
++    ("ㄇㄧㄝ", "灭滅蔑乜咩篾哶蠛衊"),
++    ("ㄇㄧㄝˉ", "乜咩哶"),
++    ("ㄇㄧㄝˋ", "灭滅蔑篾蠛衊"),
++    ("ㄇㄧㄠ", "秒妙苗描庙廟渺瞄喵杪淼眇缈藐邈鹋玅"),
++    ("ㄇㄧㄠˇ", "秒渺杪淼眇缈藐邈"),
++    ("ㄇㄧㄠˉ", "喵"),
++    ("ㄇㄧㄠˊ", "苗描瞄鹋"),
++    ("ㄇㄧㄠˋ", "妙庙廟玅"),
++    ("ㄇㄧㄡ", "谬謬"),
++    ("ㄇㄧㄡˋ", "谬謬"),
++    ("ㄇㄧㄢ", "面棉免眠勉绵綿丏冕勔娩愐沔渑湎眄眄缅腼偭澠緜靣麪麵黽"),
++    ("ㄇㄧㄢˇ", "免勉丏冕勔娩愐沔渑湎眄缅腼偭澠黽"),
++    ("ㄇㄧㄢˊ", "棉眠绵綿緜"),
++    ("ㄇㄧㄢˋ", "面眄靣麪麵"),
++    ("ㄇㄧㄣ", "民敏抿岷忞悯愍旻泯湣珉皿缗苠闵闽鳘黾碈僶惽慜敃暋瑉笢緍"),
++    ("ㄇㄧㄣˇ", "敏抿悯愍泯湣皿闵闽鳘黾僶惽慜敃暋笢"),
++    ("ㄇㄧㄣˊ", "民岷忞旻珉缗苠碈瑉緍"),
++    ("ㄇㄧㄥ", "命明名鸣鳴冥洺溟瞑茗蓂螟酩铭暝"),
++    ("ㄇㄧㄥˇ", "酩"),
++    ("ㄇㄧㄥˊ", "明名鸣鳴冥洺溟瞑茗蓂螟铭暝"),
++    ("ㄇㄧㄥˋ", "命"),
++    ("ㄇㄨ", "目母木幕亩畝牧慕墓姆拇牡穆仫募暮毪沐睦苜钼坶霂"),
++    ("ㄇㄨˇ", "母亩畝姆拇牡坶"),
++    ("ㄇㄨˊ", "毪"),
++    ("ㄇㄨˋ", "目木幕牧慕墓穆仫募暮沐睦苜钼霂"),
++    ("ㄈㄚ", "发發法乏伐阀閥罚罰垡珐砝筏灋琺罸醱髮髮"),
++    ("ㄈㄚˇ", "法砝灋髮"),
++    ("ㄈㄚˉ", "发發醱"),
++    ("ㄈㄚˊ", "乏伐阀閥罚罰垡筏罸"),
++    ("ㄈㄚˋ", "珐琺髮"),
++    ("ㄈㄟ", "飞飛非费費肥匪废廢肺沸啡剕吠妃悱扉斐朏棐榧淝狒痱篚绯翡腓芾菲蜚诽镄霏鲱疿"),
++    ("ㄈㄟˇ", "匪悱斐朏棐榧篚翡诽"),
++    ("ㄈㄟˉ", "飞飛非啡妃扉绯菲蜚霏鲱"),
++    ("ㄈㄟˊ", "肥淝腓"),
++    ("ㄈㄟˋ", "费費废廢肺沸剕吠狒痱芾镄疿"),
++    ("ㄈㄡ", "否缶"),
++    ("ㄈㄡˇ", "否缶"),
++    ("ㄈㄢ", "反饭飯翻犯范泛凡繁番烦煩返帆帆贩販墦幡梵樊氾氾燔璠畈矾蕃藩蘩蹯钒凢嬎旛汎礬範緐膰"),
++    ("ㄈㄢˇ", "反返"),
++    ("ㄈㄢˉ", "翻番帆幡蕃藩旛"),
++    ("ㄈㄢˊ", "凡繁烦煩帆墦樊氾燔璠矾蘩蹯钒凢礬緐膰"),
++    ("ㄈㄢˋ", "饭飯犯范泛贩販梵氾畈嬎汎範"),
++    ("ㄈㄣ", "分奋奮粉愤憤纷紛份忿吩坟墳粪糞氛偾坋棻棼汾瀵焚芬豮酚鲼鼢翂朆蚡雰"),
++    ("ㄈㄣˇ", "粉"),
++    ("ㄈㄣˉ", "分纷紛吩氛棻芬酚翂朆雰"),
++    ("ㄈㄣˊ", "坟墳棼汾焚豮鼢蚡"),
++    ("ㄈㄣˋ", "奋奮愤憤份忿粪糞偾坋瀵鲼"),
++    ("ㄈㄤ", "方放房防仿纺紡访訪妨坊肪彷昉枋舫芳邡钫鲂牥蚄倣髣"),
++    ("ㄈㄤˇ", "仿纺紡访訪彷昉舫倣髣"),
++    ("ㄈㄤˉ", "方坊枋芳邡钫牥蚄"),
++    ("ㄈㄤˊ", "房防妨肪鲂"),
++    ("ㄈㄤˋ", "放"),
++    ("ㄈㄥ", "风風封丰疯瘋蜂峰缝縫锋鋒逢奉凤鳳讽讽諷諷俸冯唪枫沣沨烽砜葑赗酆崶浲峯灃甮蠭覂豐"),
++    ("ㄈㄥˇ", "讽諷唪覂"),
++    ("ㄈㄥˉ", "风風封丰疯瘋蜂峰锋鋒枫沣沨烽砜葑酆崶峯灃蠭豐"),
++    ("ㄈㄥˊ", "逢冯浲"),
++    ("ㄈㄥˋ", "缝縫奉凤鳳讽諷俸赗甮"),
++    ("ㄈㄧㄠ", "覅"),
++    ("ㄈㄧㄠˋ", "覅"),
++    ("ㄈㄨ", "复複服父府夫负負妇婦富副佛傅福浮附幅伏肤腐膚符付咐扶斧袱缚縛俘辅辐輔輻覆腹俯孵敷蝠抚撫凫甫赴鳧匐呋孚幞弗怫拂拊桴榑氟洑涪滏玞砆祓稃簠绂绋罘腑艴芙芣苻茀茯莩菔蚨蜉蝮讣赋赙趺跗郛鄜釜阜韨馥驸鲋麸黻黼垺琈伕俛刜嘸坿彿復撨柎栿痡砩祔箙罦襆韍髴鬴鳆"),
++    ("ㄈㄨˇ", "府腐斧辅輔俯抚撫甫拊滏簠腑釜黼俛嘸撨鬴"),
++    ("ㄈㄨˉ", "夫肤膚孵敷呋玞砆稃趺跗鄜麸伕柎痡"),
++    ("ㄈㄨˊ", "服佛福浮幅伏符扶袱俘辐輻蝠凫鳧匐孚幞弗怫拂桴榑氟洑涪祓绂绋罘艴芙芣苻茀茯莩菔蚨蜉郛韨黻垺琈刜彿栿砩箙罦襆韍髴"),
++    ("ㄈㄨˋ", "复複父负負妇婦富副傅附付咐缚縛覆腹赴蝮讣赋赙阜馥驸鲋坿復祔鳆"),
++    ("ㄉㄚ", "大打达達答搭瘩耷嗒垯妲怛沓溚炟笪荙褡靼鞑哒跶咑噠噠墶汏繨荅薘韃"),
++    ("ㄉㄚˇ", "打"),
++    ("ㄉㄚˉ", "搭耷嗒褡哒咑噠荅"),
++    ("ㄉㄚˊ", "达達答妲怛沓溚炟笪荙靼鞑噠薘韃"),
++    ("ㄉㄚˋ", "大汏"),
++    ("ㄉㄚ˙", "瘩垯跶墶繨"),
++    ("ㄉㄜ", "的地得德嘚锝惪脦"),
++    ("ㄉㄜˉ", "嘚"),
++    ("ㄉㄜˊ", "得德锝惪"),
++    ("ㄉㄜ˙", "的地脦"),
++    ("ㄉㄞ", "代带帶待袋戴呆逮傣叇呔埭岱怠歹殆玳绐贷轪迨骀黛垈獃瑇甙襶靆黱"),
++    ("ㄉㄞˇ", "逮傣歹"),
++    ("ㄉㄞˉ", "呆呔獃"),
++    ("ㄉㄞˋ", "代带帶待袋戴叇埭岱怠殆玳绐贷轪迨骀黛垈瑇甙襶靆黱"),
++    ("ㄉㄠ", "到道导導倒刀岛島稻盗盜捣搗悼蹈叨忉捯氘祷纛鱽舠擣燾禱"),
++    ("ㄉㄠˇ", "导導岛島捣搗蹈祷擣禱"),
++    ("ㄉㄠˉ", "刀叨忉氘鱽舠"),
++    ("ㄉㄠˊ", "捯"),
++    ("ㄉㄠˋ", "到道倒稻盗盜悼纛燾"),
++    ("ㄉㄡ", "都斗斗豆抖逗兜陡蚪痘窦篼蔸钭唗枓竇脰荳酘阧饾鬥鬦鬬鬭"),
++    ("ㄉㄡˇ", "斗抖陡蚪钭枓阧"),
++    ("ㄉㄡˉ", "都兜篼蔸唗"),
++    ("ㄉㄡˋ", "斗豆逗痘窦竇脰荳酘饾鬥鬦鬬鬭"),
++    ("ㄉㄢ", "但单單弹彈担擔蛋淡胆膽诞誕旦耽丹氮亶儋啖惮掸殚澹疍疸瘅眈箪聃萏赕郸憺啗噉憚撢撣殫甔癉禫簞耼褝襌躭鄲髧黕"),
++    ("ㄉㄢˇ", "胆膽亶掸疸赕撢撣黕"),
++    ("ㄉㄢˉ", "单單担擔耽丹儋殚瘅眈箪聃郸殫甔癉簞耼褝襌躭鄲"),
++    ("ㄉㄢˋ", "但弹彈蛋淡诞誕旦氮啖惮澹疍萏憺啗噉憚禫髧"),
++    ("ㄉㄣ", "扽"),
++    ("ㄉㄣˋ", "扽"),
++    ("ㄉㄤ", "党黨当當挡擋荡蕩档檔铛鐺凼垱宕珰砀筜菪裆谠儅噹壋攩氹璫盪碭簹襠讜"),
++    ("ㄉㄤˇ", "党黨挡擋谠攩讜"),
++    ("ㄉㄤˉ", "当當铛鐺珰筜裆噹璫簹襠"),
++    ("ㄉㄤˋ", "荡蕩档檔凼垱宕砀菪儅壋氹盪碭"),
++    ("ㄉㄥ", "等灯燈登凳瞪蹬蹬噔嶝戥磴邓镫璒櫈簦鄧"),
++    ("ㄉㄥˇ", "等戥"),
++    ("ㄉㄥˉ", "灯燈登蹬噔璒簦"),
++    ("ㄉㄥˋ", "凳瞪蹬嶝磴邓镫櫈鄧"),
++    ("ㄉㄧ", "地第敌敵底低帝弟抵滴递遞堤涤滌嘀缔締笛坻娣嫡杕柢棣氐狄玓睇砥碲禘籴羝翟荻菂蒂觌诋谛踶蹢迪邸镝骶髢媂茋鞮俤唙墬廸樀牴磾糴蔕蝃螮覿觝隄"),
++    ("ㄉㄧˇ", "底抵坻柢砥诋邸骶茋牴觝"),
++    ("ㄉㄧˉ", "低滴堤氐羝镝鞮磾隄"),
++    ("ㄉㄧˊ", "敌敵涤滌嘀笛嫡狄籴翟荻觌蹢迪髢唙廸樀糴覿"),
++    ("ㄉㄧˋ", "地第帝弟递遞缔締娣杕棣玓睇碲禘菂蒂谛踶媂俤墬蔕蝃螮"),
++    ("ㄉㄧㄚ", "嗲"),
++    ("ㄉㄧㄚˇ", "嗲"),
++    ("ㄉㄧㄝ", "爹跌跌叠疊蝶碟喋嗲垤堞昳牒瓞绖耋谍蹀迭鲽楪嵽揲曡蜨"),
++    ("ㄉㄧㄝˉ", "爹跌嗲"),
++    ("ㄉㄧㄝˊ", "跌叠疊蝶碟喋垤堞昳牒瓞绖耋谍蹀迭鲽楪嵽揲曡蜨"),
++    ("ㄉㄧㄠ", "掉调調钓釣吊雕叼凋刁汈碉窎貂铞铫鲷屌弔彫琱蓧鵰鼦"),
++    ("ㄉㄧㄠˇ", "屌"),
++    ("ㄉㄧㄠˉ", "雕叼凋刁汈碉貂鲷彫琱鵰鼦"),
++    ("ㄉㄧㄠˋ", "掉调調钓釣吊窎铞铫弔蓧"),
++    ("ㄉㄧㄡ", "丢丟铥"),
++    ("ㄉㄧㄡˉ", "丢丟铥"),
++    ("ㄉㄧㄢ", "点點电電店典颠顛殿淀澱甸奠垫墊佃惦踮坫巅掂滇玷癜癫碘簟钿阽靛扂琔傎敁跕"),
++    ("ㄉㄧㄢˇ", "点點典踮碘跕"),
++    ("ㄉㄧㄢˉ", "颠顛巅掂滇癫傎敁"),
++    ("ㄉㄧㄢˋ", "电電店殿淀澱甸奠垫墊佃惦坫玷癜簟钿阽靛扂琔"),
++    ("ㄉㄧㄥ", "定顶頂订訂盯钉釘叮丁锭錠仃啶玎町疔碇耵腚酊鼎萣椗矴靪饤"),
++    ("ㄉㄧㄥˇ", "顶頂鼎"),
++    ("ㄉㄧㄥˉ", "盯钉釘叮丁仃玎町疔耵酊靪"),
++    ("ㄉㄧㄥˋ", "定订訂锭錠啶碇腚萣椗矴饤"),
++    ("ㄉㄨ", "都度读讀独獨毒渡肚堵督镀鍍杜赌賭厾嘟妒椟渎牍犊睹碡笃芏蠹阇髑黩凟匵妬櫝瀆牘犢螙蠧覩讟黷"),
++    ("ㄉㄨˇ", "堵赌賭睹笃覩"),
++    ("ㄉㄨˉ", "都督厾嘟阇"),
++    ("ㄉㄨˊ", "读讀独獨毒椟渎牍犊碡髑黩凟匵櫝瀆牘犢讟黷"),
++    ("ㄉㄨˋ", "度渡肚镀鍍杜妒芏蠹妬螙蠧"),
++    ("ㄉㄨㄛ", "多夺奪躲朵踱哆跺亸剁剟咄哚垛埵堕惰掇柁舵裰铎饳凙刴嚲垜墮奲敚敠朶柮跢跥躱軃鐸"),
++    ("ㄉㄨㄛˇ", "躲朵亸哚垛埵嚲垜奲朶躱軃"),
++    ("ㄉㄨㄛˉ", "多哆剟咄掇裰敠"),
++    ("ㄉㄨㄛˊ", "夺奪踱铎凙敚鐸"),
++    ("ㄉㄨㄛˋ", "跺剁堕惰柁舵饳刴墮柮跢跥"),
++    ("ㄉㄨㄟ", "对對队隊堆兑怼碓祋憝懟"),
++    ("ㄉㄨㄟˉ", "堆"),
++    ("ㄉㄨㄟˋ", "对對队隊兑怼碓祋憝懟"),
++    ("ㄉㄨㄢ", "断斷段短端锻鍛缎緞塅椴煅簖耑瑖碫籪"),
++    ("ㄉㄨㄢˇ", "短"),
++    ("ㄉㄨㄢˉ", "端耑"),
++    ("ㄉㄨㄢˋ", "断斷段锻鍛缎緞塅椴煅簖瑖碫籪"),
++    ("ㄉㄨㄣ", "盾顿頓吨噸蹲墩囤惇敦楯沌炖盹砘礅趸蹾遁钝镦撉撴燉躉遯"),
++    ("ㄉㄨㄣˇ", "盹趸躉"),
++    ("ㄉㄨㄣˉ", "吨噸蹲墩惇敦礅蹾镦撉撴"),
++    ("ㄉㄨㄣˋ", "盾顿頓囤楯沌炖砘遁钝燉遯"),
++    ("ㄉㄨㄥ", "动動东東懂冬洞冻凍侗咚垌岽峒恫栋氡硐胨胴董鸫働崬棟腖蝀鶇鼕"),
++    ("ㄉㄨㄥˇ", "懂董"),
++    ("ㄉㄨㄥˉ", "东東冬咚岽氡鸫崬蝀鶇鼕"),
++    ("ㄉㄨㄥˋ", "动動洞冻凍侗垌峒恫栋硐胨胴働棟腖"),
++    ("ㄊㄚ", "他她它踏塔塌蹋拓挞榻沓溻獭褟趿遢铊闼阘鳎鞳鿎嚃墖搨撻澾牠遝闥"),
++    ("ㄊㄚˇ", "塔獭鳎鿎墖"),
++    ("ㄊㄚˉ", "他她它塌溻褟趿铊嚃牠"),
++    ("ㄊㄚˋ", "踏蹋拓挞榻沓闼阘鞳搨撻澾遝闥"),
++    ("ㄊㄚ˙", "遢"),
++    ("ㄊㄜ", "特忑忒慝铽"),
++    ("ㄊㄜˋ", "特忑忒慝铽"),
++    ("ㄊㄞ", "太台态態抬胎汰泰炱肽苔薹邰酞钛鲐跆儓擡枱檯臺颱"),
++    ("ㄊㄞˉ", "胎"),
++    ("ㄊㄞˊ", "台抬炱苔薹邰鲐跆儓擡枱檯臺颱"),
++    ("ㄊㄞˋ", "太态態汰泰肽酞钛"),
++    ("ㄊㄠ", "讨討套逃掏桃萄淘陶涛濤滔啕弢梼洮焘绦绹韬饕鼗慆匋咷搯檮絛縚縧迯醄鞀鞉韜"),
++    ("ㄊㄠˇ", "讨討"),
++    ("ㄊㄠˉ", "掏涛濤滔弢焘绦韬饕慆搯絛縚縧韜"),
++    ("ㄊㄠˊ", "逃桃萄淘陶啕梼洮绹鼗匋咷檮迯醄鞀鞉"),
++    ("ㄊㄠˋ", "套"),
++    ("ㄊㄡ", "头頭透投偷骰婾敨"),
++    ("ㄊㄡˇ", "敨"),
++    ("ㄊㄡˉ", "偷婾"),
++    ("ㄊㄡˊ", "头頭投骰"),
++    ("ㄊㄡˋ", "透"),
++    ("ㄊㄢ", "谈談叹嘆探坦炭摊攤滩灘碳贪貪毯潭痰倓坍坛忐昙榃檀瘫磹菼袒覃谭郯钽锬惔璮墰壇壜怹曇歎燂癱罈罎醰"),
++    ("ㄊㄢˇ", "坦毯忐菼袒钽璮"),
++    ("ㄊㄢˉ", "摊攤滩灘贪貪坍瘫怹癱"),
++    ("ㄊㄢˊ", "谈談潭痰倓坛昙榃檀磹覃谭郯锬惔墰壇壜曇燂罈罎醰"),
++    ("ㄊㄢˋ", "叹嘆探炭碳歎"),
++    ("ㄊㄤ", "躺堂糖趟塘倘汤湯烫燙膛淌搪傥唐嘡帑棠樘溏瑭羰耥螗螳蹚鄌铴镋镗埫儻赯醣鐋钂餳餹"),
++    ("ㄊㄤˇ", "躺倘淌傥帑镋埫儻钂"),
++    ("ㄊㄤˉ", "汤湯嘡羰耥蹚铴镗鐋"),
++    ("ㄊㄤˊ", "堂糖塘膛搪唐棠樘溏瑭螗螳鄌赯醣餳餹"),
++    ("ㄊㄤˋ", "趟烫燙"),
++    ("ㄊㄥ", "疼腾騰藤滕熥縢螣誊籐謄鼟"),
++    ("ㄊㄥˉ", "熥鼟"),
++    ("ㄊㄥˊ", "疼腾騰藤滕縢螣誊籐謄"),
++    ("ㄊㄧ", "体體题題提替堤踢梯屉屜惕蹄涕剔啼倜剃嚏悌擿绨缇荑裼趯逖遆醍锑鳀鹈瑅嗁洟薙蹏躰逷隄鮷"),
++    ("ㄊㄧˇ", "体體躰"),
++    ("ㄊㄧˉ", "踢梯剔擿锑"),
++    ("ㄊㄧˊ", "题題提堤蹄啼绨缇荑遆醍鳀鹈瑅嗁蹏隄鮷"),
++    ("ㄊㄧˋ", "替屉屜惕涕倜剃嚏悌裼趯逖洟薙逷"),
++    ("ㄊㄧㄝ", "铁鐵贴貼帖萜餮銕"),
++    ("ㄊㄧㄝˇ", "铁鐵銕"),
++    ("ㄊㄧㄝˉ", "贴貼帖萜"),
++    ("ㄊㄧㄝˋ", "餮"),
++    ("ㄊㄧㄠ", "条條跳挑粜糶眺佻祧窕笤蜩迢髫鲦龆嬥朓岧岹斢脁蓚蓨鯈鰷"),
++    ("ㄊㄧㄠˇ", "窕嬥朓斢脁"),
++    ("ㄊㄧㄠˉ", "挑佻祧"),
++    ("ㄊㄧㄠˊ", "条條笤蜩迢髫鲦龆岧岹蓚蓨鯈鰷"),
++    ("ㄊㄧㄠˋ", "跳粜糶眺"),
++    ("ㄊㄧㄢ", "天田添甜填舔忝恬掭殄淟湉瑱畋腆阗黇晪沺盷畑畠菾觍"),
++    ("ㄊㄧㄢˇ", "舔忝殄淟腆晪觍"),
++    ("ㄊㄧㄢˉ", "天添黇"),
++    ("ㄊㄧㄢˊ", "田甜填恬湉畋阗沺盷畑畠菾"),
++    ("ㄊㄧㄢˋ", "掭瑱"),
++    ("ㄊㄧㄥ", "听聽停挺庭厅廳亭艇蜓侹婷廷桯梃汀渟烃珽町莛葶铤霆颋圢烶厛烴聼脡鞓"),
++    ("ㄊㄧㄥˇ", "挺艇侹梃珽町铤颋圢烶脡"),
++    ("ㄊㄧㄥˉ", "听聽厅廳桯汀烃厛烴聼鞓"),
++    ("ㄊㄧㄥˊ", "停庭亭蜓婷廷渟莛葶霆"),
++    ("ㄊㄨ", "土图圖突途徒涂兔吐凸屠秃禿堍腯荼菟葖酴钍梌稌兎凃圕塗瘏"),
++    ("ㄊㄨˇ", "土吐钍"),
++    ("ㄊㄨˉ", "突凸秃禿葖"),
++    ("ㄊㄨˊ", "图圖途徒涂屠腯荼酴梌稌凃圕塗瘏"),
++    ("ㄊㄨˋ", "兔堍菟兎"),
++    ("ㄊㄨㄛ", "脱脫拖驼駝托妥驮馱唾椭橢佗侂坨庹柁柝橐沱砣箨萚跎酡陀鸵鼍圫乇仛堶拕捝槖籜蘀託跅陁饦鬌鼉鼧"),
++    ("ㄊㄨㄛˇ", "妥椭橢庹鬌"),
++    ("ㄊㄨㄛˉ", "脱脫拖托侂圫乇仛拕捝託饦"),
++    ("ㄊㄨㄛˊ", "驼駝驮馱佗坨柁橐沱砣跎酡陀鸵鼍堶槖陁鼉鼧"),
++    ("ㄊㄨㄛˋ", "唾柝箨萚籜蘀跅"),
++    ("ㄊㄨㄟ", "推腿退煺蜕褪颓魋侻"),
++    ("ㄊㄨㄟˇ", "腿"),
++    ("ㄊㄨㄟˉ", "推"),
++    ("ㄊㄨㄟˊ", "颓魋"),
++    ("ㄊㄨㄟˋ", "退煺蜕褪侻"),
++    ("ㄊㄨㄢ", "团團彖抟湍疃煓猯摶漙糰"),
++    ("ㄊㄨㄢˇ", "疃"),
++    ("ㄊㄨㄢˉ", "湍煓猯"),
++    ("ㄊㄨㄢˊ", "团團抟摶漙糰"),
++    ("ㄊㄨㄢˋ", "彖"),
++    ("ㄊㄨㄣ", "吞屯忳暾臀豚饨鲀坉焞氽豘"),
++    ("ㄊㄨㄣˇ", "氽"),
++    ("ㄊㄨㄣˉ", "吞暾焞"),
++    ("ㄊㄨㄣˊ", "屯忳臀豚饨鲀坉豘"),
++    ("ㄊㄨㄥ", "同通统統痛铜銅桶童筒仝佟僮嗵峂彤恸捅曈桐橦潼烔瞳砼穜茼酮鲖哃慟痌筩膧衕"),
++    ("ㄊㄨㄥˇ", "统統桶筒捅"),
++    ("ㄊㄨㄥˉ", "通嗵痌"),
++    ("ㄊㄨㄥˊ", "同铜銅童仝佟僮峂彤曈桐橦潼烔瞳砼穜茼酮鲖哃筩膧"),
++    ("ㄊㄨㄥˋ", "痛恸慟衕"),
++    ("ㄋㄚ", "那呐吶哪拿纳納乸娜捺肭衲钠镎拏挐"),
++    ("ㄋㄚˇ", "哪乸"),
++    ("ㄋㄚˊ", "拿镎拏挐"),
++    ("ㄋㄚˋ", "那呐吶纳納娜捺肭衲钠"),
++    ("ㄋㄜ", "呢讷"),
++    ("ㄋㄜˋ", "讷"),
++    ("ㄋㄜ˙", "呢"),
++    ("ㄋㄞ", "奶耐乃奈佴柰氖艿萘迺鼐耏倷嬭廼褦"),
++    ("ㄋㄞˇ", "奶乃氖艿迺倷嬭廼"),
++    ("ㄋㄞˋ", "耐奈佴柰萘鼐耏褦"),
++    ("ㄋㄟ", "内內馁"),
++    ("ㄋㄟˇ", "馁"),
++    ("ㄋㄟˋ", "内內"),
++    ("ㄋㄠ", "脑腦闹鬧恼惱呶垴孬峱挠淖猱瑙硇臑蛲铙堖夒嶩巎憹撓蟯譊鐃"),
++    ("ㄋㄠˇ", "脑腦恼惱垴瑙堖"),
++    ("ㄋㄠˉ", "孬"),
++    ("ㄋㄠˊ", "呶峱挠猱硇蛲铙夒嶩巎憹撓蟯譊鐃"),
++    ("ㄋㄠˋ", "闹鬧淖臑"),
++    ("ㄋㄡ", "耨鎒"),
++    ("ㄋㄡˋ", "耨鎒"),
++    ("ㄋㄢ", "难難南男喃囡楠腩蝻赧婻萳柟"),
++    ("ㄋㄢˇ", "腩蝻赧"),
++    ("ㄋㄢˉ", "囡"),
++    ("ㄋㄢˊ", "难難南男喃楠萳柟"),
++    ("ㄋㄢˋ", "婻"),
++    ("ㄋㄣ", "嫩恁"),
++    ("ㄋㄣˋ", "嫩恁"),
++    ("ㄋㄤ", "囊囔攮曩馕齉"),
++    ("ㄋㄤˇ", "攮曩"),
++    ("ㄋㄤˉ", "囔"),
++    ("ㄋㄤˊ", "囊馕"),
++    ("ㄋㄤˋ", "齉"),
++    ("ㄋㄥ", "能"),
++    ("ㄋㄥˊ", "能"),
++    ("ㄋㄧ", "你泥拟擬伲伲倪匿坭妮尼怩旎昵溺猊睨腻薿逆铌霓鲵麑儗堄婗惄暱蜺郳鿭"),
++    ("ㄋㄧˇ", "你拟擬伲旎薿儗鿭"),
++    ("ㄋㄧˉ", "妮"),
++    ("ㄋㄧˊ", "泥伲倪坭尼怩猊铌霓鲵麑婗蜺郳"),
++    ("ㄋㄧˋ", "匿昵溺睨腻逆堄惄暱"),
++    ("ㄋㄧㄝ", "捏啮嗫孽嵲涅糵聂臬蘖蹑镊镍陧颞菍嚙囁孼槷籋糱聶臲苶躡鑷隉顳齧"),
++    ("ㄋㄧㄝˉ", "捏"),
++    ("ㄋㄧㄝˊ", "苶"),
++    ("ㄋㄧㄝˋ", "啮嗫孽嵲涅糵聂臬蘖蹑镊镍陧颞菍嚙囁孼槷籋糱聶臲躡鑷隉顳齧"),
++    ("ㄋㄧㄠ", "鸟鳥尿脲茑袅嫋嬲褭"),
++    ("ㄋㄧㄠˇ", "鸟鳥茑袅嫋嬲褭"),
++    ("ㄋㄧㄠˋ", "尿脲"),
++    ("ㄋㄧㄡ", "牛扭纽紐妞忸狃钮"),
++    ("ㄋㄧㄡˇ", "扭纽紐忸狃钮"),
++    ("ㄋㄧㄡˉ", "妞"),
++    ("ㄋㄧㄡˊ", "牛"),
++    ("ㄋㄧㄢ", "年念黏捻碾廿撵攆埝拈蔫辇鲇唸撚涊秊蹍鯰"),
++    ("ㄋㄧㄢˇ", "捻碾撵攆辇撚涊蹍"),
++    ("ㄋㄧㄢˉ", "拈蔫"),
++    ("ㄋㄧㄢˊ", "年黏鲇秊鯰"),
++    ("ㄋㄧㄢˋ", "念廿埝唸"),
++    ("ㄋㄧㄣ", "您"),
++    ("ㄋㄧㄣˊ", "您"),
++    ("ㄋㄧㄤ", "娘酿釀孃"),
++    ("ㄋㄧㄤˊ", "娘孃"),
++    ("ㄋㄧㄤˋ", "酿釀"),
++    ("ㄋㄧㄥ", "凝拧擰宁寧咛嚀佞柠泞狞甯聍苧檸濘獰聹薴鬡"),
++    ("ㄋㄧㄥˊ", "凝拧擰宁寧咛嚀柠狞甯聍苧檸獰聹薴鬡"),
++    ("ㄋㄧㄥˋ", "佞泞濘"),
++    ("ㄋㄨ", "努怒奴傉孥弩砮胬驽笯"),
++    ("ㄋㄨˇ", "努弩砮胬"),
++    ("ㄋㄨˊ", "奴孥驽笯"),
++    ("ㄋㄨˋ", "怒傉"),
++    ("ㄋㄨㄛ", "傩喏懦挪搦糯诺锘儺稬穤"),
++    ("ㄋㄨㄛˊ", "傩挪儺"),
++    ("ㄋㄨㄛˋ", "喏懦搦糯诺锘稬穤"),
++    ("ㄋㄨㄢ", "暖煖煗"),
++    ("ㄋㄨㄢˇ", "暖煖煗"),
++    ("ㄋㄨㄣ", "黁"),
++    ("ㄋㄨㄣˊ", "黁"),
++    ("ㄋㄨㄥ", "农農弄浓濃侬哝秾脓儂噥穠膿辳醲"),
++    ("ㄋㄨㄥˊ", "农農浓濃侬哝秾脓儂噥穠膿辳醲"),
++    ("ㄋㄨㄥˋ", "弄"),
++    ("ㄋㄩ", "女恧衄钕朒籹"),
++    ("ㄋㄩˇ", "女钕籹"),
++    ("ㄋㄩˋ", "恧衄朒"),
++    ("ㄋㄩㄝ", "疟虐瘧"),
++    ("ㄋㄩㄝˋ", "疟虐瘧"),
++    ("ㄌㄚ", "啦拉蜡蠟垃喇辣剌旯瘌砬腊蝲邋镴鞡揦磖臈臘鬎"),
++    ("ㄌㄚˇ", "喇"),
++    ("ㄌㄚˉ", "拉垃邋"),
++    ("ㄌㄚˊ", "旯砬揦磖"),
++    ("ㄌㄚˋ", "蜡蠟辣剌瘌腊蝲镴臈臘鬎"),
++    ("ㄌㄚ˙", "啦鞡"),
++    ("ㄌㄜ", "了乐樂仂叻泐簕肋饹鳓玏艻"),
++    ("ㄌㄜˋ", "乐樂仂叻泐簕肋鳓玏艻"),
++    ("ㄌㄜ˙", "了饹"),
++    ("ㄌㄞ", "来來赖賴崃徕梾涞濑癞睐籁莱赉铼俫倈崍徠棶淶睞萊賚錸"),
++    ("ㄌㄞˊ", "来來崃徕梾涞莱铼俫倈崍徠棶淶萊錸"),
++    ("ㄌㄞˋ", "赖賴濑癞睐籁赉睞賚"),
++    ("ㄌㄟ", "类類泪淚累雷垒壘勒磊儡嘞嫘擂檑礌缧罍羸耒肋蕾诔酹镭癗藟儽欙礧纍蔂虆颣"),
++    ("ㄌㄟˇ", "垒壘磊儡耒蕾诔癗藟"),
++    ("ㄌㄟˉ", "勒"),
++    ("ㄌㄟˊ", "雷嫘擂檑礌缧罍羸镭儽欙礧纍蔂虆"),
++    ("ㄌㄟˋ", "类類泪淚累肋酹颣"),
++    ("ㄌㄟ˙", "嘞"),
++    ("ㄌㄠ", "老劳勞捞撈牢佬唠姥嫪崂栳涝烙痨耢酪醪铑铹荖嘮嶗澇癆耮鐒"),
++    ("ㄌㄠˇ", "老佬姥栳铑荖"),
++    ("ㄌㄠˉ", "捞撈"),
++    ("ㄌㄠˊ", "劳勞牢唠崂痨醪铹嘮嶗癆鐒"),
++    ("ㄌㄠˋ", "嫪涝烙耢酪澇耮"),
++    ("ㄌㄡ", "楼樓漏喽嘍搂摟陋偻剅娄嵝溇瘘篓耧蒌蝼镂髅僂婁嶁漊瘺瘻瞜簍耬蔞螻鏤髏"),
++    ("ㄌㄡˇ", "搂摟嵝篓嶁簍"),
++    ("ㄌㄡˉ", "瞜"),
++    ("ㄌㄡˊ", "楼樓喽嘍偻剅娄溇耧蒌蝼髅僂婁漊耬蔞螻髏"),
++    ("ㄌㄡˋ", "漏陋瘘镂瘺瘻鏤"),
++    ("ㄌㄢ", "烂蓝爛藍篮籃拦攔览覽栏欄懒懶滥濫兰婪岚揽斓榄漤澜缆罱褴襕谰镧阑壈嬾幱攬欖灠纜蘭襤"),
++    ("ㄌㄢˇ", "览覽懒懶揽榄漤缆罱壈嬾攬欖灠纜"),
++    ("ㄌㄢˊ", "蓝藍篮籃拦攔栏欄兰婪岚斓澜褴襕谰镧阑幱蘭襤"),
++    ("ㄌㄢˋ", "烂爛滥濫"),
++    ("ㄌㄤ", "浪狼朗啷埌塱崀廊桹榔烺琅稂莨蒗螂郎锒阆筤蓢嫏瑯硠蜋"),
++    ("ㄌㄤˇ", "朗塱烺蓢"),
++    ("ㄌㄤˉ", "啷"),
++    ("ㄌㄤˊ", "狼廊桹榔琅稂螂郎锒筤嫏瑯硠蜋"),
++    ("ㄌㄤˋ", "浪埌崀莨蒗阆"),
++    ("ㄌㄥ", "冷愣堎塄崚棱楞睖稜薐"),
++    ("ㄌㄥˇ", "冷"),
++    ("ㄌㄥˊ", "塄崚棱楞稜薐"),
++    ("ㄌㄥˋ", "愣堎睖"),
++    ("ㄌㄧ", "里力理利立历歷离離裡例哩丽麗璃厉厲礼禮粒励勵隶隸厘李黎沥荔瀝狸篱籬梨鹂鸝鲤鯉犁砾礫俐俚俪傈凓吏呖唳喱坜娌嫠戾枥栎栗浬溧漓澧猁疠疬痢砺笠篥粝缡罹苈莅莉蓠藜蛎蜊蠡詈跞轹逦郦醨醴釐锂雳骊鲡鳢黧峛朸珕儷剺劙厤嚦壢慄曆杝梩棃櫟櫪沴涖灕犂瓅瓈癘癧盭礪糲纚蒞蔾藶蘺蠣裏褵躒轢邐酈隷靂驪鬁鱺"),
++    ("ㄌㄧˇ", "里理裡礼禮李鲤鯉俚娌浬澧逦醴锂鳢峛裏邐"),
++    ("ㄌㄧˉ", "哩"),
++    ("ㄌㄧˊ", "离離璃厘黎狸篱籬梨鹂鸝犁喱嫠漓缡罹蓠藜蜊蠡醨釐骊鲡黧剺劙杝梩棃灕犂瓈纚蔾蘺褵驪鱺"),
++    ("ㄌㄧˋ", "力利立历歷例丽麗厉厲粒励勵隶隸沥荔瀝砾礫俐俪傈凓吏呖唳坜戾枥栎栗溧猁疠疬痢砺笠篥粝苈莅莉蛎詈跞轹郦雳朸珕儷厤嚦壢慄曆櫟櫪沴涖瓅癘癧盭礪糲蒞藶蠣躒轢酈隷靂鬁"),
++    ("ㄌㄧㄚ", "俩倆"),
++    ("ㄌㄧㄚˇ", "俩倆"),
++    ("ㄌㄧㄝ", "烈列猎獵裂咧劣冽埒捩洌趔躐鬣峛脟"),
++    ("ㄌㄧㄝˇ", "咧"),
++    ("ㄌㄧㄝˋ", "烈列猎獵裂劣冽埒捩洌趔躐鬣峛脟"),
++    ("ㄌㄧㄠ", "料瞭瞭疗療僚辽遼聊撩撂嘹嫽寥寮尥廖憭漻潦燎獠缭蓼蹽钌镣髎鹩橑簝膋"),
++    ("ㄌㄧㄠˇ", "瞭憭蓼钌"),
++    ("ㄌㄧㄠˉ", "撩蹽"),
++    ("ㄌㄧㄠˊ", "疗療僚辽遼聊嘹嫽寥寮漻潦燎獠缭髎鹩橑簝膋"),
++    ("ㄌㄧㄠˋ", "料瞭撂尥廖镣"),
++    ("ㄌㄧㄡ", "流六留榴柳溜硫刘旒熘琉瘤绺罶遛鎏镏镠飗馏骝鹠鹨浏珋瑬疁锍劉瀏瑠畱磟霤"),
++    ("ㄌㄧㄡˇ", "柳绺罶珋锍"),
++    ("ㄌㄧㄡˉ", "溜熘"),
++    ("ㄌㄧㄡˊ", "流留榴硫刘旒琉瘤鎏镏镠飗馏骝鹠浏瑬疁劉瀏瑠畱"),
++    ("ㄌㄧㄡˋ", "六遛鹨磟霤"),
++    ("ㄌㄧㄢ", "连連脸臉联聯炼煉练練怜憐帘镰鐮廉恋戀链鏈奁敛梿楝殓涟潋濂琏磏莲蔹蠊裢裣鲢浰瑓亷匲匳奩斂殮簾籨臁蘞襝鍊鎌鬑"),
++    ("ㄌㄧㄢˇ", "脸臉敛琏蔹裣斂蘞襝"),
++    ("ㄌㄧㄢˊ", "连連联聯怜憐帘镰鐮廉奁梿涟濂磏莲蠊裢鲢亷匲匳奩簾籨臁鎌鬑"),
++    ("ㄌㄧㄢˋ", "炼煉练練恋戀链鏈楝殓潋浰瑓殮鍊"),
++    ("ㄌㄧㄣ", "林临臨淋邻鄰磷凛吝啉嶙廪懔拎檩琳璘瞵粼膦蔺赁躏辚遴霖鳞麟潾箖翷凜廩懍檁燐痳菻隣麐"),
++    ("ㄌㄧㄣˇ", "凛廪懔檩凜廩懍檁菻"),
++    ("ㄌㄧㄣˉ", "拎"),
++    ("ㄌㄧㄣˊ", "林临臨淋邻鄰磷啉嶙琳璘瞵粼辚遴霖鳞麟潾箖翷燐痳隣麐"),
++    ("ㄌㄧㄣˋ", "吝膦蔺赁躏"),
++    ("ㄌㄧㄤ", "两兩量亮粮糧良辆輛凉涼梁谅諒晾俍墚悢椋粱踉辌魉唡啢喨樑緉蜽裲魎"),
++    ("ㄌㄧㄤˇ", "两兩魉唡啢緉蜽裲魎"),
++    ("ㄌㄧㄤˊ", "粮糧良凉涼梁俍墚椋粱辌樑"),
++    ("ㄌㄧㄤˋ", "量亮辆輛谅諒晾悢踉喨"),
++    ("ㄌㄧㄥ", "领領另令零灵靈铃鈴岭嶺龄齡陵伶玲凌呤囹棂泠瓴祾绫羚翎聆舲苓菱蛉酃鲮鸰坽姈昤柃澪櫺欞淩笭醽霛"),
++    ("ㄌㄧㄥˇ", "领領岭嶺"),
++    ("ㄌㄧㄥˊ", "零灵靈铃鈴龄齡陵伶玲凌囹棂泠瓴祾绫羚翎聆舲苓菱蛉酃鲮鸰坽姈昤柃澪櫺欞淩笭醽霛"),
++    ("ㄌㄧㄥˋ", "另令呤"),
++    ("ㄌㄨ", "路露陆陸炉爐录錄芦蘆虏虜碌鹿僇勠卢卤噜垆庐戮掳撸栌橹氇泸渌漉潞琭璐甪禄箓簏胪舻菉赂轳辂辘逯镥颅鲁鲈鸬鹭麓澛稑蕗壚廬擄櫨滷瀘盧睩矑籙纑罏臚艣艪艫轤醁鑪顱鱸鸕鹵"),
++    ("ㄌㄨˇ", "虏虜卤掳橹镥鲁澛擄滷艣艪鹵"),
++    ("ㄌㄨˉ", "噜撸"),
++    ("ㄌㄨˊ", "炉爐芦蘆卢垆庐栌泸胪舻轳颅鲈鸬壚廬櫨瀘盧矑纑罏臚艫轤鑪顱鱸鸕"),
++    ("ㄌㄨˋ", "路露陆陸录錄碌鹿僇勠戮渌漉潞琭璐甪禄箓簏菉赂辂辘逯鹭麓稑蕗睩籙醁"),
++    ("ㄌㄨ˙", "氇"),
++    ("ㄌㄨㄛ", "落骆駱锣鑼络絡萝蘿逻邏骡騾箩籮倮摞椤泺洛漯猡珞瘰罗脶荦蓏螺蠃裸雒啰儸囉欏濼犖玀羅腡臝覼躶饠驘"),
++    ("ㄌㄨㄛˇ", "倮瘰蓏蠃裸臝躶"),
++    ("ㄌㄨㄛˉ", "啰囉"),
++    ("ㄌㄨㄛˊ", "锣鑼萝蘿逻邏骡騾箩籮椤猡罗脶螺儸欏玀羅腡覼饠驘"),
++    ("ㄌㄨㄛˋ", "落骆駱络絡摞泺洛漯珞荦雒濼犖"),
++    ("ㄌㄨㄢ", "乱亂卵峦巒娈孪挛栾滦脔銮鸾圝圞孌孿攣欒灤臠鑾鸞"),
++    ("ㄌㄨㄢˇ", "卵"),
++    ("ㄌㄨㄢˊ", "峦巒娈孪挛栾滦脔銮鸾圝圞孌孿攣欒灤臠鑾鸞"),
++    ("ㄌㄨㄢˋ", "乱亂"),
++    ("ㄌㄨㄣ", "论論轮輪纶綸抡掄仑伦囵沦侖倫圇埨崙淪"),
++    ("ㄌㄨㄣˇ", "埨"),
++    ("ㄌㄨㄣˉ", "抡掄"),
++    ("ㄌㄨㄣˊ", "轮輪纶綸仑伦囵沦侖倫圇崙淪"),
++    ("ㄌㄨㄣˋ", "论論"),
++    ("ㄌㄨㄥ", "龙龍拢攏隆笼籠胧朧垄壟咙窿嚨珑瓏哢昽栊泷癃眬砻聋茏陇漋儱壠曨櫳瀧矓礱聾蘢隴"),
++    ("ㄌㄨㄥˇ", "拢攏垄壟陇儱壠隴"),
++    ("ㄌㄨㄥˊ", "龙龍隆笼籠胧朧咙窿嚨珑瓏昽栊泷癃眬砻聋茏漋曨櫳瀧矓礱聾蘢"),
++    ("ㄌㄨㄥˋ", "哢"),
++    ("ㄌㄩ", "律绿綠率旅虑慮驴驢铝鋁缕縷侣吕屡履捋榈氯滤稆膂葎褛闾垏梠屢濾穭褸鑢"),
++    ("ㄌㄩˇ", "旅铝鋁缕縷侣吕屡履捋稆膂褛梠屢穭褸"),
++    ("ㄌㄩˊ", "驴驢榈闾"),
++    ("ㄌㄩˋ", "律绿綠率虑慮氯滤葎垏濾鑢"),
++    ("ㄌㄩㄝ", "略掠圙锊畧"),
++    ("ㄌㄩㄝˋ", "略掠圙锊畧"),
++    ("ㄍㄚ", "嘎噶尕尜尬旮钆玍"),
++    ("ㄍㄚˇ", "尕玍"),
++    ("ㄍㄚˉ", "嘎旮"),
++    ("ㄍㄚˊ", "噶尜钆"),
++    ("ㄍㄚˋ", "尬"),
++    ("ㄍㄜ", "个個革各哥歌格隔割胳搁擱骼疙鸽鴿仡咯哿嗝圪塥戈滆硌膈舸葛虼袼铬镉阁鬲搿箇肐茖"),
++    ("ㄍㄜˇ", "哿舸"),
++    ("ㄍㄜˉ", "哥歌割胳搁擱疙鸽鴿仡咯圪戈袼肐"),
++    ("ㄍㄜˊ", "革格隔骼嗝塥滆膈葛镉阁鬲搿茖"),
++    ("ㄍㄜˋ", "个個各硌虼铬箇"),
++    ("ㄍㄞ", "改该該概盖蓋溉钙鈣丐垓戤荄赅陔晐匄隑"),
++    ("ㄍㄞˇ", "改"),
++    ("ㄍㄞˉ", "该該垓荄赅陔晐"),
++    ("ㄍㄞˋ", "概盖蓋溉钙鈣丐戤匄隑"),
++    ("ㄍㄟ", "给給"),
++    ("ㄍㄟˇ", "给給"),
++    ("ㄍㄠ", "高告搞稿膏糕羔杲槁槔皋睾篙缟藁诰郜锆镐筶暠槀橰櫜稾臯餻"),
++    ("ㄍㄠˇ", "搞稿杲槁缟藁镐暠槀稾"),
++    ("ㄍㄠˉ", "高膏糕羔槔皋睾篙橰櫜臯餻"),
++    ("ㄍㄠˋ", "告诰郜锆筶"),
++    ("ㄍㄡ", "够夠构構狗沟溝勾钩鉤购購佝垢媾岣彀枸笱篝缑耇苟觏诟遘鞲姤雊冓搆耈芶"),
++    ("ㄍㄡˇ", "狗岣枸笱耇苟耈芶"),
++    ("ㄍㄡˉ", "沟溝勾钩鉤佝篝缑鞲"),
++    ("ㄍㄡˋ", "够夠构構购購垢媾彀觏诟遘姤雊冓搆"),
++    ("ㄍㄢ", "干感赶趕敢杆肝甘竿秆稈乾坩尴擀旰柑橄泔淦澉玕疳矸绀苷赣酐鳡尲尷幹忓桿榦灨笴骭"),
++    ("ㄍㄢˇ", "感赶趕敢秆稈擀橄澉鳡桿笴"),
++    ("ㄍㄢˉ", "杆肝甘竿乾坩尴柑泔玕疳矸苷酐尲尷忓"),
++    ("ㄍㄢˋ", "干旰淦绀赣幹榦灨骭"),
++    ("ㄍㄣ", "跟根哏亘艮茛亙"),
++    ("ㄍㄣˇ", "艮"),
++    ("ㄍㄣˉ", "跟根"),
++    ("ㄍㄣˊ", "哏"),
++    ("ㄍㄣˋ", "亘茛亙"),
++    ("ㄍㄤ", "刚剛钢鋼纲綱岗崗港缸冈岡冮堽戆杠矼筻罡肛鿍掆棡槓"),
++    ("ㄍㄤˇ", "岗崗港"),
++    ("ㄍㄤˉ", "刚剛钢鋼纲綱缸冈岡冮堽矼罡肛掆棡"),
++    ("ㄍㄤˋ", "戆杠筻鿍槓"),
++    ("ㄍㄥ", "更耕梗哽埂庚暅绠羹耿赓鲠鹒浭堩畊絚緪骾"),
++    ("ㄍㄥˇ", "梗哽埂绠耿鲠骾"),
++    ("ㄍㄥˉ", "耕庚羹赓鹒浭畊絚緪"),
++    ("ㄍㄥˋ", "更暅堩"),
++    ("ㄍㄨ", "古姑故固顾顧鼓股骨谷估孤雇僱咕钴鈷菇辜呱嘏堌崮梏榖毂汩沽瀔牯牿痼瞽箍罟羖臌菰蓇蓇蛄蛊觚诂轱酤锢馉鲴鸪鹄鹘榾盬穀罛苽蠱"),
++    ("ㄍㄨˇ", "古鼓股骨谷钴鈷嘏榖毂汩瀔牯瞽罟羖臌蓇蛊诂馉鹄鹘榾盬穀蠱"),
++    ("ㄍㄨˉ", "姑估孤咕菇辜呱沽箍菰蓇蛄觚轱酤鸪罛苽"),
++    ("ㄍㄨˋ", "故固顾顧雇僱堌崮梏牿痼锢鲴"),
++    ("ㄍㄨㄚ", "挂掛瓜刮寡褂剐卦栝聒胍诖鸹坬剮劀緺罣颳騧"),
++    ("ㄍㄨㄚˇ", "寡剐剮"),
++    ("ㄍㄨㄚˉ", "瓜刮栝聒胍鸹劀緺颳騧"),
++    ("ㄍㄨㄚˋ", "挂掛褂卦诖坬罣"),
++    ("ㄍㄨㄛ", "国國过過果锅鍋裹呙埚崞帼椁聒腘虢蜾蝈郭馃馘粿咼囯堝幗彉彍槨漍聝膕菓蟈"),
++    ("ㄍㄨㄛˇ", "果裹椁蜾馃粿槨菓"),
++    ("ㄍㄨㄛˉ", "锅鍋呙埚崞聒蝈郭咼堝彉彍蟈"),
++    ("ㄍㄨㄛˊ", "国國帼腘虢馘囯幗漍聝膕"),
++    ("ㄍㄨㄛˋ", "过過"),
++    ("ㄍㄨㄞ", "怪拐乖夬掴恠摑柺"),
++    ("ㄍㄨㄞˇ", "拐柺"),
++    ("ㄍㄨㄞˉ", "乖掴摑"),
++    ("ㄍㄨㄞˋ", "怪夬恠"),
++    ("ㄍㄨㄟ", "规規鬼贵貴柜归歸轨軌跪闺閨诡詭硅龟龜刽刿匦圭妫姽宄庋晷桂桧氿炔珪瑰癸皈簋邽鬶鲑鳜筀佹劊劌垝媯嬀庪槼檜櫃瓌陒鱥"),
++    ("ㄍㄨㄟˇ", "鬼轨軌诡詭匦姽宄庋晷氿癸簋佹垝庪陒"),
++    ("ㄍㄨㄟˉ", "规規归歸闺閨硅龟龜圭妫珪瑰皈邽鬶鲑媯嬀槼瓌"),
++    ("ㄍㄨㄟˋ", "贵貴柜跪刽刿桂桧炔鳜筀劊劌檜櫃鱥"),
++    ("ㄍㄨㄢ", "关關观觀管官馆館惯慣灌贯貫罐棺倌冠掼毌涫琯瓘盥祼筦莞鳏鳤鹳爟蒄丱痯瘝罆舘錧関"),
++    ("ㄍㄨㄢˇ", "管馆館琯筦莞鳤痯舘錧"),
++    ("ㄍㄨㄢˉ", "关關观觀官棺倌冠鳏蒄瘝関"),
++    ("ㄍㄨㄢˋ", "惯慣灌贯貫罐掼毌涫瓘盥祼鹳爟丱罆"),
++    ("ㄍㄨㄣ", "滚滾棍磙绲衮辊鲧袞鮌"),
++    ("ㄍㄨㄣˇ", "滚滾磙绲衮辊鲧袞鮌"),
++    ("ㄍㄨㄣˋ", "棍"),
++    ("ㄍㄨㄤ", "光广廣逛咣桄洸犷胱垙珖獷"),
++    ("ㄍㄨㄤˇ", "广廣犷獷"),
++    ("ㄍㄨㄤˉ", "光咣桄洸胱垙珖"),
++    ("ㄍㄨㄤˋ", "逛"),
++    ("ㄍㄨㄥ", "工共公功攻供巩鞏贡貢拱宫宮弓汞躬蚣恭珙肱觥龚塨栱躳龔"),
++    ("ㄍㄨㄥˇ", "巩鞏拱汞珙栱"),
++    ("ㄍㄨㄥˉ", "工公功攻供宫宮弓躬蚣恭肱觥龚塨躳龔"),
++    ("ㄍㄨㄥˋ", "共贡貢"),
++    ("ㄎㄚ", "卡咖咔喀胩佧擖"),
++    ("ㄎㄚˇ", "卡胩佧"),
++    ("ㄎㄚˉ", "咖咔喀擖"),
++    ("ㄎㄜ", "可科刻客课課颗顆克棵壳殼渴磕瞌蝌剋匼嗑坷岢恪柯氪溘牁珂疴稞窠缂苛轲锞颏骒髁炣尅愙揢搕榼砢"),
++    ("ㄎㄜˇ", "可渴坷岢炣"),
++    ("ㄎㄜˉ", "科颗顆棵磕瞌蝌匼嗑柯牁珂疴稞窠苛轲颏髁搕榼砢"),
++    ("ㄎㄜˊ", "壳殼揢"),
++    ("ㄎㄜˋ", "刻客课課克剋恪氪溘缂锞骒尅愙"),
++    ("ㄎㄞ", "开開慨揩凯剀垲忾恺楷蒈铠锎锴闿炌凱剴嘅塏愒愷愾欬鎧闓"),
++    ("ㄎㄞˇ", "慨凯剀垲恺楷蒈铠锴闿凱剴嘅塏愷鎧闓"),
++    ("ㄎㄞˉ", "开開揩锎"),
++    ("ㄎㄞˋ", "忾炌愒愾欬"),
++    ("ㄎㄟ", "剋"),
++    ("ㄎㄟˉ", "剋"),
++    ("ㄎㄠ", "靠考烤尻拷栲犒铐洘攷"),
++    ("ㄎㄠˇ", "考烤拷栲洘攷"),
++    ("ㄎㄠˉ", "尻"),
++    ("ㄎㄠˋ", "靠犒铐"),
++    ("ㄎㄡ", "口扣寇叩抠眍筘芤蔻彄摳敂瞘簆釦"),
++    ("ㄎㄡˇ", "口"),
++    ("ㄎㄡˉ", "抠眍芤彄摳瞘"),
++    ("ㄎㄡˋ", "扣寇叩筘蔻敂簆釦"),
++    ("ㄎㄢ", "看砍刊堪槛檻勘坎侃墈崁戡瞰磡莰衎阚龛嵁埳栞欿矙龕"),
++    ("ㄎㄢˇ", "砍槛檻坎侃莰埳欿"),
++    ("ㄎㄢˉ", "刊堪勘戡龛嵁栞龕"),
++    ("ㄎㄢˋ", "看墈崁瞰磡衎阚矙"),
++    ("ㄎㄣ", "肯恳懇啃垦墾裉掯肎褃"),
++    ("ㄎㄣˇ", "肯恳懇啃垦墾肎"),
++    ("ㄎㄣˋ", "裉掯褃"),
++    ("ㄎㄤ", "抗炕康扛慷亢伉糠钪闶囥忼槺穅"),
++    ("ㄎㄤˉ", "康慷糠忼槺穅"),
++    ("ㄎㄤˊ", "扛"),
++    ("ㄎㄤˋ", "抗炕亢伉钪闶囥"),
++    ("ㄎㄥ", "坑吭硁铿硜鏗阬"),
++    ("ㄎㄥˉ", "坑吭硁铿硜鏗阬"),
++    ("ㄎㄨ", "苦哭库庫裤褲酷枯窟刳喾圐矻绔骷嚳堀袴"),
++    ("ㄎㄨˇ", "苦"),
++    ("ㄎㄨˉ", "哭枯窟刳圐矻骷堀"),
++    ("ㄎㄨˋ", "库庫裤褲酷喾绔嚳袴"),
++    ("ㄎㄨㄚ", "跨夸垮挎侉姱胯咵誇"),
++    ("ㄎㄨㄚˇ", "垮侉咵"),
++    ("ㄎㄨㄚˉ", "夸姱誇"),
++    ("ㄎㄨㄚˋ", "跨挎胯"),
++    ("ㄎㄨㄛ", "适括扩擴阔闊廓蛞濶筈鞟鞹"),
++    ("ㄎㄨㄛˋ", "适括扩擴阔闊廓蛞濶筈鞟鞹"),
++    ("ㄎㄨㄞ", "快块塊筷侩哙狯脍蒯郐鲙儈凷噲擓獪膾鄶鱠"),
++    ("ㄎㄨㄞˇ", "蒯擓"),
++    ("ㄎㄨㄞˋ", "快块塊筷侩哙狯脍郐鲙儈凷噲獪膾鄶鱠"),
++    ("ㄎㄨㄟ", "亏虧愧盔葵溃潰傀匮喟喹夔奎岿悝愦戣揆暌櫆睽窥篑聩蒉蝰跬逵馈馗骙魁煃刲媿巋闚餽"),
++    ("ㄎㄨㄟˇ", "傀跬煃"),
++    ("ㄎㄨㄟˉ", "亏虧盔岿悝窥刲巋闚"),
++    ("ㄎㄨㄟˊ", "葵喹夔奎戣揆暌櫆睽蝰逵馗骙魁"),
++    ("ㄎㄨㄟˋ", "愧溃潰匮喟愦篑聩蒉馈媿餽"),
++    ("ㄎㄨㄢ", "宽寬款髋寛欵窾髖"),
++    ("ㄎㄨㄢˇ", "款欵窾"),
++    ("ㄎㄨㄢˉ", "宽寬髋寛髖"),
++    ("ㄎㄨㄣ", "困昆捆坤堃壸悃焜琨裈醌锟阃髡鲲鹍婫壼崑睏綑裩髠鶤"),
++    ("ㄎㄨㄣˇ", "捆壸悃阃壼綑"),
++    ("ㄎㄨㄣˉ", "昆坤堃焜琨裈醌锟髡鲲鹍婫崑裩髠鶤"),
++    ("ㄎㄨㄣˋ", "困睏"),
++    ("ㄎㄨㄤ", "况況矿礦狂筐框框眶旷曠匡哐圹夼洭纩诓诳贶邝劻卝壙恇纊鄺鑛"),
++    ("ㄎㄨㄤˇ", "夼"),
++    ("ㄎㄨㄤˉ", "筐框匡哐洭诓劻恇"),
++    ("ㄎㄨㄤˊ", "狂诳"),
++    ("ㄎㄨㄤˋ", "况況矿礦框眶旷曠圹纩贶邝卝壙纊鄺鑛"),
++    ("ㄎㄨㄥ", "空控孔恐倥崆箜埪硿悾鞚"),
++    ("ㄎㄨㄥˇ", "孔恐倥"),
++    ("ㄎㄨㄥˉ", "空崆箜埪硿悾"),
++    ("ㄎㄨㄥˋ", "控鞚"),
++    ("ㄏㄚ", "哈蛤铪奤"),
++    ("ㄏㄚˇ", "奤"),
++    ("ㄏㄚˉ", "哈铪"),
++    ("ㄏㄚˊ", "蛤"),
++    ("ㄏㄜ", "和合河何呵喝盒荷核贺賀嗬褐劾壑曷涸盉盍禾纥翮翯菏诃赫郃阂阖鞨颌饸鹖鹤龁龢垎熇隺佫欱盇蠚覈訶"),
++    ("ㄏㄜˉ", "呵喝嗬诃欱蠚訶"),
++    ("ㄏㄜˊ", "和合河何盒荷核劾曷涸盉盍禾纥翮菏郃阂阖鞨颌饸鹖龁龢盇覈"),
++    ("ㄏㄜˋ", "贺賀褐壑翯赫鹤垎熇隺佫"),
++    ("ㄏㄞ", "还還孩海害咳嗨嗐亥咍氦胲醢骇骸"),
++    ("ㄏㄞˇ", "海胲醢"),
++    ("ㄏㄞˉ", "咳嗨咍"),
++    ("ㄏㄞˊ", "还還孩骸"),
++    ("ㄏㄞˋ", "害嗐亥氦骇"),
++    ("ㄏㄟ", "黑嘿"),
++    ("ㄏㄟˉ", "黑嘿"),
++    ("ㄏㄠ", "好号號毫耗豪壕浩嗥嚆嚎昊淏濠灏皓皞蒿薅蚝貉郝鄗颢噑滈澔皜蠔"),
++    ("ㄏㄠˇ", "好郝"),
++    ("ㄏㄠˉ", "嚆蒿薅"),
++    ("ㄏㄠˊ", "毫豪壕嗥嚎濠蚝貉噑蠔"),
++    ("ㄏㄠˋ", "号號耗浩昊淏灏皓皞鄗颢滈澔皜"),
++    ("ㄏㄡ", "后候厚猴吼喉侯垕堠瘊篌糇逅郈骺鲎鲘齁後餱鱟"),
++    ("ㄏㄡˇ", "吼"),
++    ("ㄏㄡˉ", "齁"),
++    ("ㄏㄡˊ", "猴喉侯瘊篌糇骺餱"),
++    ("ㄏㄡˋ", "后候厚垕堠逅郈鲎鲘後鱟"),
++    ("ㄏㄢ", "喊含汉漢寒焊旱汗憾捍撼函悍憨扞撖晗暵浛涵瀚焓琀罕翰菡蚶邗邯酣韩顸颔鼾垾崡嵅蔊虷圅岾熯睅釬銲闬韓"),
++    ("ㄏㄢˇ", "喊罕蔊"),
++    ("ㄏㄢˉ", "憨蚶酣顸鼾"),
++    ("ㄏㄢˊ", "含寒函晗浛涵焓琀邗邯韩崡嵅虷圅韓"),
++    ("ㄏㄢˋ", "汉漢焊旱汗憾捍撼悍扞撖暵瀚翰菡颔垾岾熯睅釬銲闬"),
++    ("ㄏㄣ", "很恨狠痕"),
++    ("ㄏㄣˇ", "很狠"),
++    ("ㄏㄣˊ", "痕"),
++    ("ㄏㄣˋ", "恨"),
++    ("ㄏㄤ", "航夯杭沆绗颃迒"),
++    ("ㄏㄤˉ", "夯"),
++    ("ㄏㄤˊ", "航杭绗颃迒"),
++    ("ㄏㄤˋ", "沆"),
++    ("ㄏㄥ", "哼横橫衡恒恆亨姮桁珩蘅鸻堼啈脝"),
++    ("ㄏㄥˉ", "哼亨啈脝"),
++    ("ㄏㄥˊ", "横橫衡恒恆姮桁珩蘅鸻"),
++    ("ㄏㄥˋ", "堼"),
++    ("ㄏㄨ", "忽护護呼乎互湖胡虎户戶糊壶壺蝴葫狐瑚唬惚冱唿囫岵弧怙戽扈斛槲欻沪浒淴滹烀煳猢琥瓠祜笏縠觳轷鄠醐鳠鹕鹱嫭昈昒嘑幠戯搰枑楛沍滬衚鬍"),
++    ("ㄏㄨˇ", "虎唬浒琥"),
++    ("ㄏㄨˉ", "忽呼乎惚唿欻淴滹烀轷昒嘑幠戯"),
++    ("ㄏㄨˊ", "湖胡糊壶壺蝴葫狐瑚囫弧斛槲煳猢縠觳醐鹕搰衚鬍"),
++    ("ㄏㄨˋ", "护護互户戶冱岵怙戽扈沪瓠祜笏鄠鳠鹱嫭昈枑楛沍滬"),
++    ("ㄏㄨㄚ", "话話化花画畫划滑哗嘩华華猾桦樺婳砉铧骅觟劃嫿搳譁鏵驊"),
++    ("ㄏㄨㄚˉ", "花哗嘩砉"),
++    ("ㄏㄨㄚˊ", "滑华華猾铧骅搳譁鏵驊"),
++    ("ㄏㄨㄚˋ", "话話化画畫划桦樺婳觟劃嫿"),
++    ("ㄏㄨㄛ", "活或火伙货貨获獲豁祸禍惑劐嚄嚯夥攉漷砉耠藿蠖钬锪镬霍佸濩剨穫臛"),
++    ("ㄏㄨㄛˇ", "火伙夥漷钬"),
++    ("ㄏㄨㄛˉ", "豁劐嚄攉耠锪剨"),
++    ("ㄏㄨㄛˊ", "活佸"),
++    ("ㄏㄨㄛˋ", "或货貨获獲祸禍惑嚯砉藿蠖镬霍濩穫臛"),
++    ("ㄏㄨㄞ", "坏壞怀懷徊槐淮踝耲"),
++    ("ㄏㄨㄞˊ", "怀懷徊槐淮踝耲"),
++    ("ㄏㄨㄞˋ", "坏壞"),
++    ("ㄏㄨㄟ", "会會回挥揮灰恢辉輝毁毀汇匯慧悔绘繪卉咴哕喙彗徽恚惠晖晦洄浍烩秽翙翚茴荟蕙虺蛔蟪袆讳诙诲贿隳麾橞烠硊僡嘒噦囘囬廻彙憓撝槥滙潓澮煇燬燴穢篲缋翽蔧薈蚘蛕褘諱譭豗迴阓"),
++    ("ㄏㄨㄟˇ", "毁毀悔虺燬譭"),
++    ("ㄏㄨㄟˉ", "挥揮灰恢辉輝咴徽晖翚袆诙隳麾撝煇褘豗"),
++    ("ㄏㄨㄟˊ", "回洄茴蛔烠囘囬廻蚘蛕迴"),
++    ("ㄏㄨㄟˋ", "会會汇匯慧绘繪卉哕喙彗恚惠晦浍烩秽翙荟蕙蟪讳诲贿橞硊僡嘒噦彙憓槥滙潓澮燴穢篲缋翽蔧薈諱阓"),
++    ("ㄏㄨㄢ", "换換环環欢歡缓緩幻唤喚患圜奂嬛宦寰擐桓洹浣涣漶澴焕獾痪缳萑豢貆逭郇锾鬟鲩鹮峘荁镮嚾奐懽澣瓛睆貛阛"),
++    ("ㄏㄨㄢˇ", "缓緩"),
++    ("ㄏㄨㄢˉ", "欢歡獾嚾懽貛"),
++    ("ㄏㄨㄢˊ", "环環圜嬛寰桓洹澴缳萑貆郇锾鬟鹮峘荁镮瓛阛"),
++    ("ㄏㄨㄢˋ", "换換幻唤喚患奂宦擐浣涣漶焕痪豢逭鲩奐澣睆"),
++    ("ㄏㄨㄣ", "混昏浑渾婚魂惛溷珲荤诨阍馄碈圂慁"),
++    ("ㄏㄨㄣˉ", "昏婚惛荤阍碈"),
++    ("ㄏㄨㄣˊ", "浑渾魂珲馄"),
++    ("ㄏㄨㄣˋ", "混溷诨圂慁"),
++    ("ㄏㄨㄤ", "黄黃慌皇蝗荒晃煌磺恍谎謊凰惶喤幌徨湟滉潢璜癀簧肓艎蟥遑锽隍鳇媓瑝篁塃怳榥皝篊"),
++    ("ㄏㄨㄤˇ", "晃恍谎謊幌怳"),
++    ("ㄏㄨㄤˉ", "慌荒肓塃"),
++    ("ㄏㄨㄤˊ", "黄黃皇蝗煌磺凰惶喤徨湟潢璜癀簧艎蟥遑锽隍鳇媓瑝篁篊"),
++    ("ㄏㄨㄤˋ", "滉榥皝"),
++    ("ㄏㄨㄥ", "红紅轰轟洪宏哄烘吽唝弘泓竑纮翃荭蕻薨虹訇讧闳鸿黉玒硔谼吰揈葓鬨黌"),
++    ("ㄏㄨㄥˇ", "唝"),
++    ("ㄏㄨㄥˉ", "轰轟哄烘吽薨訇揈"),
++    ("ㄏㄨㄥˊ", "红紅洪宏弘泓竑纮翃荭蕻虹闳鸿黉玒硔谼吰葓黌"),
++    ("ㄏㄨㄥˋ", "讧鬨"),
++    ("ㄐㄧ", "己机機几幾级級计計济濟极極基记記集及技际際击擊急积積即纪紀激继繼既鸡雞季挤擠绩績寄迹跡剂劑寂疾肌辑輯圾脊饥飢籍讥譏吉乩亟伋伎佶偈冀剞叽唧垍墼妓姞姬嫉屐岌嵇徛忌悸惎戟戢掎暨棘楫殛汲洎漈犄玑畸畿瘠矶祭稷稽穄笄笈箕缉罽羁芨芰荠蒺蓟蕺藉虮觊觭赍跻跽蹐霁骥髻鱾鲚鲫鹡麂齑堲嵴枅瀱耤咭哜嘰嚌塈忣朞檵璣磯禨穊繋薺蟣覊覬踖蹟躋霽鞿饑鱭鷄齎齏"),
++    ("ㄐㄧˇ", "己几幾挤擠脊戟掎虮鱾麂嵴蟣"),
++    ("ㄐㄧˉ", "机機基击擊积積激鸡雞績跡肌圾饥飢讥譏乩剞叽唧墼姬屐嵇犄玑畸畿矶稽笄箕缉羁芨觭赍跻齑枅咭嘰朞璣磯禨覊蹟躋鞿饑鷄齎齏"),
++    ("ㄐㄧˊ", "级級极極集及急即疾辑輯籍吉亟伋佶姞嫉岌戢棘楫殛汲瘠笈蒺蕺藉蹐鹡堲耤忣踖"),
++    ("ㄐㄧˋ", "计計济濟记記技际際纪紀继繼既季绩寄迹剂劑寂伎偈冀垍妓徛忌悸惎暨洎漈祭稷穄罽芰荠蓟觊跽霁骥髻鲚鲫瀱哜嚌塈檵穊繋薺覬霽鱭"),
++    ("ㄐㄧㄚ", "家加价價架假稼夹夾甲驾駕嫁佳茄颊頰伽嘉岬恝戛斝枷槚浃珈痂瘕笳胛荚葭蛱袈袷贾跏迦郏钾铗镓叚泇傢戞斚梜浹莢蛺裌跲郟鋏"),
++    ("ㄐㄧㄚˇ", "假甲岬斝槚瘕胛贾钾叚斚"),
++    ("ㄐㄧㄚˉ", "家加夹夾佳茄伽嘉枷浃珈痂笳葭袈跏迦镓泇傢梜浹"),
++    ("ㄐㄧㄚˊ", "颊頰恝戛荚蛱袷郏铗戞莢蛺裌跲郟鋏"),
++    ("ㄐㄧㄚˋ", "价價架稼驾駕嫁"),
++    ("ㄐㄧㄝ", "阶階解结結界接节節街姐借介揭洁潔届屆截戒竭杰捷睫桔皆诫誡劫喈嗟婕孑拮桀湝玠疖疥碣秸絜羯芥蚧蜐褯讦诘颉骱鲒劼岊悈檞倢傑刦刧刼堦楬榤毑疌痎癤稭袺觧"),
++    ("ㄐㄧㄝˇ", "解姐檞毑觧"),
++    ("ㄐㄧㄝˉ", "阶階接街揭皆喈嗟湝疖秸堦痎癤稭"),
++    ("ㄐㄧㄝˊ", "结結节節洁潔截竭杰捷睫桔劫婕孑拮桀碣絜羯蜐讦诘颉鲒劼岊倢傑刦刧刼楬榤疌袺"),
++    ("ㄐㄧㄝˋ", "界借介届屆戒诫誡玠疥芥蚧褯骱悈"),
++    ("ㄐㄧㄠ", "叫教较較交脚腳角焦骄驕浇澆搅攪胶膠轿轎郊剿狡缴繳蕉娇椒窖嬌饺餃酵佼侥僬噍姣峤峧徼敫斠湫滘漖皎皭矫礁绞艽茭藠蛟跤醮铰鲛鹪恔燋璬皦僥呌嘦噭嶕嶠挢撟珓矯隦"),
++    ("ㄐㄧㄠˇ", "脚腳角搅攪剿狡缴繳饺餃佼侥敫湫皎矫绞铰恔璬皦僥挢撟矯隦"),
++    ("ㄐㄧㄠˉ", "交焦骄驕浇澆胶膠郊蕉娇椒嬌僬姣峧礁艽茭蛟跤鲛鹪燋嶕"),
++    ("ㄐㄧㄠˋ", "叫教较較轿轎窖酵噍峤徼斠滘漖皭藠醮呌嘦噭嶠珓"),
++    ("ㄐㄧㄡ", "就九究旧舊久酒救纠糾舅揪啾僦厩咎柩桕氿灸玖疚臼赳阄韭鬏鸠鹫勼廄廐捄樛韮鬮"),
++    ("ㄐㄧㄡˇ", "九久酒氿灸玖韭韮"),
++    ("ㄐㄧㄡˉ", "究纠糾揪啾赳阄鬏鸠勼樛鬮"),
++    ("ㄐㄧㄡˋ", "就旧舊救舅僦厩咎柩桕疚臼鹫廄廐捄"),
++    ("ㄐㄧㄢ", "见見间間建件坚堅渐漸简簡检檢践踐减減艰艱肩尖健监監歼殲箭拣揀剑劍键鍵兼剪鉴鑒碱鹼贱賤捡撿溅濺煎舰艦奸荐茧繭俭儉僭戋戬搛暕枧柬楗毽涧湔牮犍睑笕笺缄缣翦腱菅蒹裥謇谏谫趼踺蹇锏鞬鞯饯鲣鳒鹣篯劔囝堿姦戔揃椾櫼瀽牋瑊瞼硷礆箋薦覵諓譾鑑韉餞鬋鰹鹻"),
++    ("ㄐㄧㄢˇ", "简簡检檢减減拣揀剪碱鹼捡撿茧繭俭儉戬暕枧柬睑笕翦裥謇谫趼蹇锏囝堿揃瀽瞼硷礆譾鬋鹻"),
++    ("ㄐㄧㄢˉ", "间間坚堅艰艱肩尖监監歼殲兼煎奸戋搛湔犍笺缄缣菅蒹鞬鞯鲣鳒鹣篯姦戔椾櫼牋瑊箋韉鰹"),
++    ("ㄐㄧㄢˋ", "见見建件渐漸践踐健箭剑劍键鍵鉴鑒贱賤溅濺舰艦荐僭楗毽涧牮腱谏踺饯劔薦覵諓鑑餞"),
++    ("ㄐㄧㄣ", "进進今紧緊近金仅僅斤劲勁尽盡巾禁筋浸锦錦津谨謹襟卺噤堇墐妗廑晋槿殣浕烬琎瑨瑾矜祲缙荩衿觐赆靳馑溍珒儘劤厪唫寖搢晉濜燼璡藎觔賮贐"),
++    ("ㄐㄧㄣˇ", "紧緊仅僅尽盡锦錦谨謹卺堇廑槿瑾馑儘厪"),
++    ("ㄐㄧㄣˉ", "今金斤巾筋津襟矜衿珒觔"),
++    ("ㄐㄧㄣˋ", "进進近劲勁禁浸噤墐妗晋殣浕烬琎瑨祲缙荩觐赆靳溍劤唫寖搢晉濜燼璡藎賮贐"),
++    ("ㄐㄧㄤ", "将將讲講江降匠奖獎酱醬僵浆缰漿韁桨槳疆姜弶洚犟礓糨绛耩膙茳蒋豇鳉勥奬彊殭糡蔣薑螀螿鱂"),
++    ("ㄐㄧㄤˇ", "讲講奖獎桨槳耩膙蒋奬蔣"),
++    ("ㄐㄧㄤˉ", "将將江僵浆缰漿韁疆姜礓茳豇鳉殭薑螀螿鱂"),
++    ("ㄐㄧㄤˋ", "降匠酱醬弶洚犟糨绛勥彊糡"),
++    ("ㄐㄧㄥ", "经經睛精静靜惊驚竟景镜鏡境警净淨井敬竞競径徑鲸鯨晶腈茎莖颈頸憬京倞儆兢刭婧旌汫泾猄獍璟痉粳肼胫荆菁阱靓靖麖鼱璥竫迳剄巠弪涇痙秔稉穽脛逕"),
++    ("ㄐㄧㄥˇ", "景警井颈頸憬儆刭汫璟肼阱璥剄穽"),
++    ("ㄐㄧㄥˉ", "经經睛精惊驚鲸鯨晶腈茎莖京兢旌泾猄粳荆菁麖鼱巠涇秔稉"),
++    ("ㄐㄧㄥˋ", "静靜竟镜鏡境净淨敬竞競径徑倞婧獍痉胫靓靖竫迳弪痙脛逕"),
++    ("ㄐㄩ", "据據具句举舉局巨居距剧劇聚拒橘矩鞠俱拘惧懼咀锯鋸菊驹駒倨屦弆掬椐榉沮泃澽炬焗犋狙琚疽窭筥腒苣苴莒菹蒟裾讵趄踞踽遽醵钜锔雎鞫飓龃娵岠崌砠秬侷匊屨挶擧梮榘櫸湨窶簴粔罝虡跔跼"),
++    ("ㄐㄩˇ", "举舉矩咀弆榉沮筥莒蒟踽龃擧榘櫸"),
++    ("ㄐㄩˉ", "居鞠拘驹駒掬椐泃狙琚疽腒苴菹裾趄锔雎鞫娵崌砠匊挶梮罝跔"),
++    ("ㄐㄩˊ", "局橘菊焗侷湨跼"),
++    ("ㄐㄩˋ", "据據具句巨距剧劇聚拒俱惧懼锯鋸倨屦澽炬犋窭苣讵踞遽醵钜飓岠秬屨窶簴粔虡"),
++    ("ㄐㄩㄝ", "决決觉覺绝絕撅嚼掘倔傕劂厥噘孓崛抉攫桷橛爝爵獗玦珏矍砄蕨觖诀谲蹶玃镢屩撧橜蹷蹻鐝"),
++    ("ㄐㄩㄝˉ", "撅噘屩撧蹻"),
++    ("ㄐㄩㄝˊ", "决決觉覺绝絕嚼掘倔傕劂厥孓崛抉攫桷橛爝爵獗玦珏矍砄蕨觖诀谲蹶玃镢橜蹷鐝"),
++    ("ㄐㄩㄢ", "卷倦绢絹鹃鵑捐娟桊涓狷眷蠲鄄锩镌隽焆帣捲獧睊睠罥脧鐫雋"),
++    ("ㄐㄩㄢˇ", "卷锩帣捲"),
++    ("ㄐㄩㄢˉ", "鹃鵑捐娟涓蠲镌焆脧鐫"),
++    ("ㄐㄩㄢˋ", "倦绢絹桊狷眷鄄隽獧睊睠罥雋"),
++    ("ㄐㄩㄣ", "军軍均菌君峻俊捃浚焌珺畯皲竣莙郡钧骏鲪麇晙葰儁寯攟濬馂麕"),
++    ("ㄐㄩㄣˉ", "军軍均菌君皲莙钧鲪麇麕"),
++    ("ㄐㄩㄣˋ", "峻俊捃浚焌珺畯竣郡骏晙葰儁寯攟濬馂"),
++    ("ㄐㄩㄥ", "炯冏扃泂炅窘迥颎坰煚褧"),
++    ("ㄐㄩㄥˇ", "炯冏泂炅窘迥颎煚褧"),
++    ("ㄐㄩㄥˉ", "扃坰"),
++    ("ㄑㄧ", "起氣气其期七器汽奇企旗齐齊骑騎漆妻启啟欺戚岂弃棄豈砌棋凄淒泣崎沏乞亓俟嘁圻埼契屺岐憩杞柒栖桤棨槭歧汔淇琦琪畦碛碶磜祁祇祈祺綦绮耆脐芑芪萁萋葺蕲蛴蜞讫跂蹊迄郪锜颀骐鲯鳍麒呇婍愭欹洓玘啓噐悽慼憇攲旂栔桼棊棲榿炁疧碁碕臍蘄蛣蟿蠐鏚鬐魌"),
++    ("ㄑㄧˇ", "起企启啟岂豈乞屺杞棨绮芑呇婍玘啓"),
++    ("ㄑㄧˉ", "期七漆妻欺戚凄淒沏嘁柒栖桤萋蹊郪欹悽慼攲桼棲榿蛣鏚魌"),
++    ("ㄑㄧˊ", "其奇旗齐齊骑騎棋崎亓俟圻埼岐歧淇琦琪畦祁祇祈祺綦耆脐芪萁蕲蛴蜞跂锜颀骐鲯鳍麒愭旂棊疧碁碕臍蘄蠐鬐"),
++    ("ㄑㄧˋ", "氣气器汽弃棄砌泣契憩槭汔碛碶磜葺讫迄洓噐憇栔炁蟿"),
++    ("ㄑㄧㄚ", "恰掐拤洽葜袷髂"),
++    ("ㄑㄧㄚˉ", "掐葜袷"),
++    ("ㄑㄧㄚˊ", "拤"),
++    ("ㄑㄧㄚˋ", "恰洽髂"),
++    ("ㄑㄧㄝ", "且切窃竊怯妾惬挈箧郄锲癿愜朅篋"),
++    ("ㄑㄧㄝˇ", "且"),
++    ("ㄑㄧㄝˊ", "癿"),
++    ("ㄑㄧㄝˋ", "切窃竊怯妾惬挈箧郄锲愜朅篋"),
++    ("ㄑㄧㄠ", "桥橋瞧悄巧敲翘翹锹鍬峭乔侨俏劁愀憔撬樵橇硗硚窍缲荞诮谯跷鞒鞘僑喬墝帩幧撽殻磽礄竅荍蕎蹺躈鍫陗鞽"),
++    ("ㄑㄧㄠˇ", "巧愀"),
++    ("ㄑㄧㄠˉ", "悄敲锹鍬劁橇硗缲跷墝幧磽蹺鍫"),
++    ("ㄑㄧㄠˊ", "桥橋瞧乔侨憔樵硚荞谯鞒僑喬礄荍蕎鞽"),
++    ("ㄑㄧㄠˋ", "翘翹峭俏撬窍诮鞘帩撽殻竅躈陗"),
++    ("ㄑㄧㄡ", "求球秋丘蚯俅囚巯楸泅犰璆糗萩虬蝤裘訄赇逑遒邱酋鞧鳅鹙鼽坵巰毬秌虯鞦鰌龝"),
++    ("ㄑㄧㄡˇ", "糗"),
++    ("ㄑㄧㄡˉ", "秋丘蚯楸萩邱鞧鳅鹙坵秌鞦鰌龝"),
++    ("ㄑㄧㄡˊ", "求球俅囚巯泅犰璆虬蝤裘訄赇逑遒酋鼽巰毬虯"),
++    ("ㄑㄧㄢ", "前千钱錢牵牽浅淺签簽铅鉛欠潜潛迁遷遣谦謙歉嵌钳鉗谴譴乾仟佥倩堑墘岍悭愆慊扦掮搴椠汧缱肷芊芡茜蒨虔褰钎钤阡靬骞鹐黔伣圲杄僉嗛慳拑灊瓩箝籤縴膁蕁諐韆"),
++    ("ㄑㄧㄢˇ", "浅淺遣谴譴缱肷嗛膁"),
++    ("ㄑㄧㄢˉ", "千牵牽签簽铅鉛迁遷谦謙仟佥岍悭愆扦搴汧芊褰钎阡骞鹐圲杄僉慳瓩籤諐韆"),
++    ("ㄑㄧㄢˊ", "前钱錢潜潛钳鉗乾墘掮虔钤靬黔拑灊箝蕁"),
++    ("ㄑㄧㄢˋ", "欠歉嵌倩堑慊椠芡茜蒨伣縴"),
++    ("ㄑㄧㄣ", "亲親侵勤琴钦欽吣嗪噙寝嵚揿擒檎沁溱禽秦芩芹衾锓骎慬吢唚寢懃捦搇琹螓"),
++    ("ㄑㄧㄣˇ", "寝锓寢"),
++    ("ㄑㄧㄣˉ", "亲親侵钦欽嵚衾骎"),
++    ("ㄑㄧㄣˊ", "勤琴嗪噙擒檎溱禽秦芩芹慬懃捦琹螓"),
++    ("ㄑㄧㄣˋ", "吣揿沁吢唚搇"),
++    ("ㄑㄧㄤ", "强強枪槍墙牆抢搶腔呛嫱戕戗樯炝玱羌羟蔷蜣襁跄锖锵镪蔃嗆墻嬙戧斨檣熗瑲繦羥艢薔蹌蹡鎗鏘"),
++    ("ㄑㄧㄤˇ", "抢搶羟襁繦羥"),
++    ("ㄑㄧㄤˉ", "枪槍腔呛戕戗玱羌蜣锖锵镪嗆戧斨瑲蹌蹡鎗鏘"),
++    ("ㄑㄧㄤˊ", "强強墙牆嫱樯蔷蔃墻嬙檣艢薔"),
++    ("ㄑㄧㄤˋ", "炝跄熗"),
++    ("ㄑㄧㄥ", "情轻輕青清请請倾傾晴庆慶顷頃蜻氢氫勍卿圊庼擎檠氰磬箐綮罄苘鲭黥碃凊剠檾謦"),
++    ("ㄑㄧㄥˇ", "请請顷頃庼苘檾"),
++    ("ㄑㄧㄥˉ", "轻輕青清倾傾蜻氢氫卿圊鲭"),
++    ("ㄑㄧㄥˊ", "情晴勍擎檠氰黥剠"),
++    ("ㄑㄧㄥˋ", "庆慶磬箐綮罄碃凊謦"),
++    ("ㄑㄩ", "去区區取趣曲渠娶屈趋趨岖嶇驱驅蛆躯軀劬氍璩癯瞿磲祛胠蕖蘧蛐蠼衢袪觑诎阒鸲麹黢鼩龋坥岨朐灈竘佉佢敺欋籧粬胊臞覰覻麯"),
++    ("ㄑㄩˇ", "取娶龋竘"),
++    ("ㄑㄩˉ", "区區曲屈趋趨岖嶇驱驅蛆躯軀祛胠蛐袪诎麹黢坥岨佉敺粬覰覻麯"),
++    ("ㄑㄩˊ", "渠劬氍璩癯瞿磲蕖蘧蠼衢鸲鼩朐灈佢欋籧胊臞"),
++    ("ㄑㄩˋ", "去趣觑阒"),
++    ("ㄑㄩㄝ", "却卻确確缺雀鹊鵲埆悫榷炔瘸碏阕阙塙愨慤搉碻"),
++    ("ㄑㄩㄝˉ", "缺炔阙"),
++    ("ㄑㄩㄝˊ", "瘸"),
++    ("ㄑㄩㄝˋ", "却卻确確雀鹊鵲埆悫榷碏阕塙愨慤搉碻"),
++    ("ㄑㄩㄢ", "全权權圈劝勸拳泉犬佺券悛棬畎痊筌绻荃蜷诠辁醛铨颧鬈鳈婘瑔弮惓踡"),
++    ("ㄑㄩㄢˇ", "犬畎绻"),
++    ("ㄑㄩㄢˉ", "圈悛棬弮"),
++    ("ㄑㄩㄢˊ", "全权權拳泉佺痊筌荃蜷诠辁醛铨颧鬈鳈婘瑔惓踡"),
++    ("ㄑㄩㄢˋ", "劝勸券"),
++    ("ㄑㄩㄣ", "群裙囷逡宭帬羣"),
++    ("ㄑㄩㄣˉ", "囷逡"),
++    ("ㄑㄩㄣˊ", "群裙宭帬羣"),
++    ("ㄑㄩㄥ", "穷窮琼穹筇芎茕蛩邛銎惸煢瓊藑藭跫"),
++    ("ㄑㄩㄥˉ", "芎"),
++    ("ㄑㄩㄥˊ", "穷窮琼穹筇茕蛩邛銎惸煢瓊藑藭跫"),
++    ("ㄒㄧ", "西细細习習席系喜息吸希洗戏戲析惜悉牺犧稀媳袭襲嘻溪膝晰隙熄夕锡錫蟋犀傒僖兮唏奚嬉屃屣嶍嶲巇徙恓憙昔晞曦枲樨檄汐浠淅潟烯熙熹爔玺皙睎硒禊禧穸窸粞绤羲翕肸舄舾葸蓰蜥螅觋觿谿豨郗郤醯釐铣阋隰饩饻鳛鼷俙咥暿熻菥酅係卌噏屭徯晳欷熺璽瘜盻矽磎繫蓆虩蟢蠵豀郋隟霫餼鬩"),
++    ("ㄒㄧˇ", "喜洗屣徙憙枲玺禧葸蓰铣璽蟢"),
++    ("ㄒㄧˉ", "西息吸希析惜悉牺犧稀嘻溪膝晰熄夕锡錫蟋犀傒僖兮唏奚嬉嶲巇恓昔晞曦樨汐浠淅烯熙熹爔皙睎硒穸窸粞羲翕肸舾蜥螅觿谿豨郗醯釐饻鼷俙暿熻菥酅噏徯晳欷熺瘜磎蠵豀"),
++    ("ㄒㄧˊ", "习習席媳袭襲嶍檄觋隰鳛蓆郋霫"),
++    ("ㄒㄧˋ", "细細系戏戲隙屃潟禊绤舄郤阋饩咥係卌屭盻矽繫虩隟餼鬩"),
++    ("ㄒㄧㄚ", "下夏吓嚇峡峽瞎虾蝦狭狹霞侠匣呷呷暇柙狎瑕硖罅辖遐黠叚翈俠硤祫舝鎋陿"),
++    ("ㄒㄧㄚˉ", "瞎虾蝦呷"),
++    ("ㄒㄧㄚˊ", "峡峽狭狹霞侠匣呷暇柙狎瑕硖辖遐黠叚翈俠硤祫舝鎋陿"),
++    ("ㄒㄧㄚˋ", "下夏吓嚇罅"),
++    ("ㄒㄧㄝ", "些写寫鞋谢謝械协協斜歇胁脅卸携攜挟挾屑泄亵偕偰勰廨懈揳撷楔榭泻渫澥瀣燮獬绁缬薢薤蝎蟹谐躞邂邪榍卨塮媟屟屧嶰擕洩瀉灺炧爕禼絏緤脇蠍蠏褻鞵"),
++    ("ㄒㄧㄝˇ", "写寫"),
++    ("ㄒㄧㄝˉ", "些歇揳楔蝎蠍"),
++    ("ㄒㄧㄝˊ", "鞋协協斜胁脅携攜挟挾偕勰撷缬谐邪擕脇鞵"),
++    ("ㄒㄧㄝˋ", "谢謝械卸屑泄亵偰廨懈榭泻渫澥瀣燮獬绁薢薤蟹躞邂榍卨塮媟屟屧嶰洩瀉灺炧爕禼絏緤蠏褻"),
++    ("ㄒㄧㄠ", "小笑消校效销銷晓曉肖宵啸嘯哮硝箫簫哓嚣孝崤敩枭枵洨淆潇猇筱绡翛萧虓蟏逍霄骁魈鸮涍皛傚効咲嘵嚻斅梟歗殽瀟筊篠蕭蠨驍"),
++    ("ㄒㄧㄠˇ", "小晓曉筱皛篠"),
++    ("ㄒㄧㄠˉ", "消销銷宵硝箫簫哓嚣枭枵潇猇绡翛萧虓蟏逍霄骁魈鸮嘵嚻梟瀟蕭蠨驍"),
++    ("ㄒㄧㄠˊ", "崤洨淆殽筊"),
++    ("ㄒㄧㄠˋ", "笑校效肖啸嘯哮孝敩涍傚効咲斅歗"),
++    ("ㄒㄧㄡ", "修休袖秀朽绣锈繡鏽嗅咻岫庥溴滫琇羞脩貅馐髹鸺珛褎褏髤"),
++    ("ㄒㄧㄡˇ", "朽滫"),
++    ("ㄒㄧㄡˉ", "修休咻庥羞脩貅馐髹鸺髤"),
++    ("ㄒㄧㄡˋ", "袖秀绣锈繡鏽嗅岫溴琇珛褎褏"),
++    ("ㄒㄧㄢ", "现現先线線显顯县縣限险險纤纖鲜鮮献獻闲閑陷掀宪憲嫌羡羨仙弦衔銜咸馅餡冼娴岘崄忺挦暹氙涎燹狝猃痫祆筅籼缐腺舷苋莶藓蚬贤跣跹酰锨霰鹇伭孅硍禒僊啣嫺尟尠嶮幰撏杴毨獫獮玁癇秈箲絃綫薟賢躚铦閒鷳鹹"),
++    ("ㄒㄧㄢˇ", "显顯险險冼崄燹狝猃筅藓蚬跣禒尟尠嶮幰毨獫獮玁箲"),
++    ("ㄒㄧㄢˉ", "先纤纖鲜鮮掀仙忺暹氙祆籼莶跹酰锨孅僊杴秈薟躚铦"),
++    ("ㄒㄧㄢˊ", "闲閑嫌弦衔銜咸娴挦涎痫舷贤鹇伭啣嫺撏癇絃賢閒鷳鹹"),
++    ("ㄒㄧㄢˋ", "现現线線县縣限献獻陷宪憲羡羨馅餡岘缐腺苋霰硍綫"),
++    ("ㄒㄧㄣ", "心新信辛欣薪芯锌鋅衅舋伈囟忻昕歆炘鑫馨焮訢釁顖"),
++    ("ㄒㄧㄣˇ", "伈"),
++    ("ㄒㄧㄣˉ", "心新辛欣薪芯锌鋅忻昕歆炘鑫馨訢"),
++    ("ㄒㄧㄣˋ", "信衅舋囟焮釁顖"),
++    ("ㄒㄧㄤ", "想象向相响響乡鄉项項像香箱详詳享巷橡祥厢廂镶鑲翔庠湘瓖缃芗葙襄飨饷骧鲞珦嚮曏缿薌衖銗饗鯗"),
++    ("ㄒㄧㄤˇ", "想响響享飨饷鲞曏饗鯗"),
++    ("ㄒㄧㄤˉ", "相乡鄉香箱厢廂镶鑲湘瓖缃芗葙襄骧薌"),
++    ("ㄒㄧㄤˊ", "详詳祥翔庠"),
++    ("ㄒㄧㄤˋ", "象向项項像巷橡珦嚮缿衖銗"),
++    ("ㄒㄧㄥ", "行性形星兴興型幸姓醒刑猩腥婞悻惺擤杏硎荇荥邢钘铏陉饧骍煋瑆倖滎箵莕陘"),
++    ("ㄒㄧㄥˇ", "醒擤"),
++    ("ㄒㄧㄥˉ", "星猩腥惺骍煋瑆箵"),
++    ("ㄒㄧㄥˊ", "行形型刑硎荥邢钘铏陉饧滎陘"),
++    ("ㄒㄧㄥˋ", "性兴興幸姓婞悻杏荇倖莕"),
++    ("ㄒㄩ", "许許需须須续續序绪緒虚虛徐吁叙敘蓄嘘噓勖垿墟婿媭恤戌旭昫栩欻洫湑溆煦盱糈絮胥蓿诩谞酗醑顼魆冔旴珝勗卹壻姁敍歔芧賉鬚鱮"),
++    ("ㄒㄩˇ", "许許栩糈诩醑冔珝姁"),
++    ("ㄒㄩˉ", "需须須虚虛吁嘘噓墟媭戌欻湑盱胥谞顼魆旴歔鬚"),
++    ("ㄒㄩˊ", "徐"),
++    ("ㄒㄩˋ", "续續序绪緒叙敘蓄勖垿婿恤旭昫洫溆煦絮酗勗卹壻敍芧賉鱮"),
++    ("ㄒㄩ˙", "蓿"),
++    ("ㄒㄩㄝ", "学學雪血削靴噱峃穴茓薛谑踅鳕嶨斈鞾"),
++    ("ㄒㄩㄝˇ", "雪鳕"),
++    ("ㄒㄩㄝˉ", "削靴薛鞾"),
++    ("ㄒㄩㄝˊ", "学學噱峃穴茓踅嶨斈"),
++    ("ㄒㄩㄝˋ", "血谑"),
++    ("ㄒㄩㄢ", "选選宣旋悬懸漩绚絢暄儇喧昡晅楦泫渲炫烜煊玄瑄璇痃癣眩碹禤翾萱衒谖轩铉咺愃暶玹琄懁揎楥璿蘐鏇"),
++    ("ㄒㄩㄢˇ", "选選晅烜癣咺"),
++    ("ㄒㄩㄢˉ", "宣暄儇喧煊瑄禤翾萱谖轩愃懁揎蘐"),
++    ("ㄒㄩㄢˊ", "旋悬懸漩玄璇痃暶玹璿"),
++    ("ㄒㄩㄢˋ", "绚絢昡楦泫渲炫眩碹衒铉琄楥鏇"),
++    ("ㄒㄩㄣ", "迅讯訊寻尋训訓循旬询詢熏巡汛逊遜勋噀埙峋巽徇恂曛栒殉洵浔獯珣荀荨蕈薰醺驯鲟勳噚壎廵潠潯燻狥璕鄩鱏鱘"),
++    ("ㄒㄩㄣˉ", "熏勋埙曛獯薰醺勳壎燻"),
++    ("ㄒㄩㄣˊ", "寻尋循旬询詢巡峋恂栒洵浔珣荀荨鲟噚廵潯璕鄩鱏鱘"),
++    ("ㄒㄩㄣˋ", "迅讯訊训訓汛逊遜噀巽徇殉蕈驯潠狥"),
++    ("ㄒㄩㄥ", "雄胸兄凶熊汹洶匈夐芎讻诇兇哅忷恟胷詾"),
++    ("ㄒㄩㄥˉ", "胸兄凶汹洶匈芎讻兇哅忷恟胷詾"),
++    ("ㄒㄩㄥˊ", "雄熊"),
++    ("ㄒㄩㄥˋ", "夐诇"),
++    ("ㄓ", "只知之志制直指治质質至织織支纸紙止值致枝执植執职職置殖智帜幟秩脂肢蜘址稚掷擲芝汁侄卮吱咫埴峙帙庤彘徵忮扺挚摭旨枳栀栉桎梽榰沚泜滍滞炙畤疐痔痣祉祗稙窒絷胝芷蛭觯豸贽趾跖踬踯轵轾郅酯铚锧陟雉骘鸷黹晊禔跱厔姪寘巵帋恉摯梔椥櫛滯狾猘礩穉緻縶膣衹袠製觶誌贄蹠躑躓鑕阯隻鷙"),
++    ("ㄓˇ", "只指纸紙止址咫徵扺旨枳沚祉芷趾轵酯黹帋恉衹阯"),
++    ("ㄓˉ", "知之织織支枝脂肢蜘芝汁卮吱栀榰泜祗稙胝禔巵梔椥隻"),
++    ("ㄓˊ", "直值执植執职職殖侄埴摭絷跖踯姪縶蹠躑"),
++    ("ㄓˋ", "志制治质質至致置智帜幟秩稚掷擲峙帙庤彘忮挚栉桎梽滍滞炙畤疐痔痣窒蛭觯豸贽踬轾郅铚锧陟雉骘鸷晊跱厔寘摯櫛滯狾猘礩穉緻膣袠製觶誌贄躓鑕鷙"),
++    ("ㄓㄚ", "炸扎眨渣闸閘乍劄吒咤哳喳奓拃挓揸札柞栅楂榨溠痄砟蚱诈铡霅鲊鲝齇搩搾摣査樝煠牐皻苲醡"),
++    ("ㄓㄚˇ", "眨拃砟鲊鲝搩苲"),
++    ("ㄓㄚˉ", "扎渣吒哳喳奓挓揸楂齇摣査樝皻"),
++    ("ㄓㄚˊ", "闸閘劄札铡煠牐"),
++    ("ㄓㄚˋ", "炸乍咤柞栅榨溠痄蚱诈霅搾醡"),
++    ("ㄓㄜ", "这這着者哲折遮蔗喆晢柘浙磔蛰蜇褶詟谪赭辄辙锗鹧啫嗻摺晣淛蟄襵讁讋輙"),
++    ("ㄓㄜˇ", "者褶赭锗啫襵"),
++    ("ㄓㄜˉ", "遮蜇嗻"),
++    ("ㄓㄜˊ", "哲折喆晢磔蛰詟谪辄辙摺晣蟄讁讋輙"),
++    ("ㄓㄜˋ", "这這蔗柘浙鹧淛"),
++    ("ㄓㄜ˙", "着"),
++    ("ㄓㄞ", "摘宅窄债債寨斋瘵砦齋"),
++    ("ㄓㄞˇ", "窄"),
++    ("ㄓㄞˉ", "摘斋齋"),
++    ("ㄓㄞˊ", "宅"),
++    ("ㄓㄞˋ", "债債寨瘵砦"),
++    ("ㄓㄠ", "找照召招罩爪兆啁旐昭曌棹沼笊肇诏赵钊櫂炤肈趙"),
++    ("ㄓㄠˇ", "找爪沼"),
++    ("ㄓㄠˉ", "招啁昭钊"),
++    ("ㄓㄠˋ", "照召罩兆旐曌棹笊肇诏赵櫂炤肈趙"),
++    ("ㄓㄡ", "周洲宙皱皺粥轴軸州昼晝骤驟帚舟咒妯碡籀纣绉肘胄荮诌辀酎鸼婤赒伷侜僽呪咮喌掫甃盩箒縐謅譸诪賙週"),
++    ("ㄓㄡˇ", "帚肘箒"),
++    ("ㄓㄡˉ", "周洲粥州舟诌辀鸼婤赒侜喌掫盩謅譸诪賙週"),
++    ("ㄓㄡˊ", "轴軸妯碡"),
++    ("ㄓㄡˋ", "宙皱皺昼晝骤驟咒籀纣绉胄荮酎伷僽呪咮甃縐"),
++    ("ㄓㄢ", "战戰展站占盏盞沾崭嶄粘毡氈瞻蘸搌斩旃栈湛绽詹谵辗飐鳣鹯偡嶦栴佔棧氊琖邅霑飦黵"),
++    ("ㄓㄢˇ", "展盏盞崭嶄搌斩辗飐琖黵"),
++    ("ㄓㄢˉ", "沾粘毡氈瞻旃詹谵鳣鹯嶦栴氊邅霑飦"),
++    ("ㄓㄢˋ", "战戰站占蘸栈湛绽偡佔棧"),
++    ("ㄓㄣ", "真阵陣针針震镇鎮珍振侦偵枕诊診圳帧揕斟朕桢榛浈甄畛疹砧祯禛稹箴纼缜胗臻蓁袗贞赈轸鬒鸩昣瑧葴獉珎甽碪酖鍼黰"),
++    ("ㄓㄣˇ", "枕诊診畛疹稹缜袗轸鬒昣黰"),
++    ("ㄓㄣˉ", "真针針珍侦偵帧斟桢榛浈甄砧祯禛箴胗臻蓁贞瑧葴獉珎碪鍼"),
++    ("ㄓㄣˋ", "阵陣震镇鎮振圳揕朕纼赈鸩甽酖"),
++    ("ㄓㄤ", "长長张張章掌帐帳仗丈障涨漲胀脹樟仉嫜嶂幛彰杖漳獐璋瘴蟑鄣暲账礃賬餦麞"),
++    ("ㄓㄤˇ", "长長掌涨漲仉礃"),
++    ("ㄓㄤˉ", "张張章樟嫜彰漳獐璋蟑鄣暲餦麞"),
++    ("ㄓㄤˋ", "帐帳仗丈障胀脹嶂幛杖瘴账賬"),
++    ("ㄓㄥ", "正政争爭整证証征睁睜蒸挣掙症郑鄭怔峥徵拯烝狰筝诤钲铮癥證鬇"),
++    ("ㄓㄥˇ", "整拯"),
++    ("ㄓㄥˉ", "争爭征睁睜蒸挣掙怔峥徵烝狰筝钲铮癥鬇"),
++    ("ㄓㄥˋ", "正政证証症郑鄭诤證"),
++    ("ㄓㄨ", "著主住助注逐筑珠竹祝猪豬柱株烛燭煮铸鑄嘱囑蛛驻駐诸諸拄蛀伫侏朱杼柷槠橥洙渚潴炷疰瘃瞩砫竺箸纻翥舳苎苧茱蠋诛贮躅邾铢麈佇劚斸櫫瀦矚硃竚筯築紵註詝貯"),
++    ("ㄓㄨˇ", "主煮嘱囑拄渚瞩麈劚斸矚詝"),
++    ("ㄓㄨˉ", "珠猪豬株蛛诸諸侏朱槠橥洙潴茱诛邾铢櫫瀦硃"),
++    ("ㄓㄨˊ", "逐竹烛燭瘃竺舳蠋躅築"),
++    ("ㄓㄨˋ", "著住助注筑祝柱铸鑄驻駐蛀伫杼柷炷疰砫箸纻翥苎苧贮佇竚筯紵註貯"),
++    ("ㄓㄨㄚ", "抓髽檛簻"),
++    ("ㄓㄨㄚˉ", "抓髽檛簻"),
++    ("ㄓㄨㄛ", "桌捉浊濁啄茁倬卓拙擢斫棁椓浞涿濯灼禚诼酌镯叕晫汋斲鋜"),
++    ("ㄓㄨㄛˉ", "桌捉倬拙棁涿"),
++    ("ㄓㄨㄛˊ", "浊濁啄茁卓擢斫椓浞濯灼禚诼酌镯叕晫汋斲鋜"),
++    ("ㄓㄨㄞ", "拽跩"),
++    ("ㄓㄨㄞˇ", "跩"),
++    ("ㄓㄨㄞˋ", "拽"),
++    ("ㄓㄨㄟ", "追缀綴坠墜惴椎缒赘锥隹骓膇醊"),
++    ("ㄓㄨㄟˉ", "追椎锥隹骓"),
++    ("ㄓㄨㄟˋ", "缀綴坠墜惴缒赘膇醊"),
++    ("ㄓㄨㄢ", "转轉专專砖磚赚賺啭撰瑑篆颛馔僎囀塼甎篹籑膞"),
++    ("ㄓㄨㄢˇ", "转轉"),
++    ("ㄓㄨㄢˉ", "专專砖磚颛塼甎膞"),
++    ("ㄓㄨㄢˋ", "赚賺啭撰瑑篆馔僎囀篹籑"),
++    ("ㄓㄨㄣ", "准窀肫衠谆埻準迍"),
++    ("ㄓㄨㄣˇ", "准埻準"),
++    ("ㄓㄨㄣˉ", "窀肫衠谆迍"),
++    ("ㄓㄨㄤ", "装裝庄莊状狀壮壯撞桩樁妆妝粧"),
++    ("ㄓㄨㄤˉ", "装裝庄莊桩樁妆妝粧"),
++    ("ㄓㄨㄤˋ", "状狀壮壯撞"),
++    ("ㄓㄨㄥ", "中种種重众眾钟鐘终終忠肿腫仲冢盅螽衷踵柊舯茽锺伀塜蚛衆鍾"),
++    ("ㄓㄨㄥˇ", "种種肿腫冢踵塜"),
++    ("ㄓㄨㄥˉ", "中钟鐘终終忠盅螽衷柊舯锺伀鍾"),
++    ("ㄓㄨㄥˋ", "重众眾仲茽蚛衆"),
++    ("ㄔ", "吃持尺迟遲翅齿齒池耻恥哧斥驰馳赤蚩侈傺叱啻嗤墀媸弛彳摛敕漦炽瓻痴瘛眵笞篪茌螭褫豉踟饬魑鸱痓胣勅勑呎喫抶熾瘈癡竾箎翄胵"),
++    ("ㄔˇ", "尺齿齒耻恥侈褫豉胣呎"),
++    ("ㄔˉ", "吃哧蚩嗤媸摛瓻痴眵笞螭魑鸱喫癡胵"),
++    ("ㄔˊ", "持迟遲池驰馳墀弛漦篪茌踟竾箎"),
++    ("ㄔˋ", "翅斥赤傺叱啻彳敕炽瘛饬痓勅勑抶熾瘈翄"),
++    ("ㄔㄚ", "查察差差茶插诧詫侘叉垞姹岔嵖搽杈槎檫汊猹碴茬衩蹅锸镲馇奼扠臿艖詧"),
++    ("ㄔㄚˇ", "衩蹅镲"),
++    ("ㄔㄚˉ", "差插叉杈锸馇扠臿艖"),
++    ("ㄔㄚˊ", "查察茶垞嵖搽槎檫猹碴茬詧"),
++    ("ㄔㄚˋ", "差诧詫侘姹岔汊奼"),
++    ("ㄔㄜ", "车車彻徹撤扯坼掣澈砗伡撦"),
++    ("ㄔㄜˇ", "扯撦"),
++    ("ㄔㄜˉ", "车車砗伡"),
++    ("ㄔㄜˋ", "彻徹撤坼掣澈"),
++    ("ㄔㄞ", "柴拆豺侪瘥茝虿钗儕蠆"),
++    ("ㄔㄞˇ", "茝"),
++    ("ㄔㄞˉ", "拆钗"),
++    ("ㄔㄞˊ", "柴豺侪儕"),
++    ("ㄔㄞˋ", "瘥虿蠆"),
++    ("ㄔㄠ", "朝超潮吵抄嘲巢钞鈔炒弨怊晁焯耖勦謿鼂"),
++    ("ㄔㄠˇ", "吵炒"),
++    ("ㄔㄠˉ", "超抄钞鈔弨怊焯勦"),
++    ("ㄔㄠˊ", "朝潮嘲巢晁謿鼂"),
++    ("ㄔㄠˋ", "耖"),
++    ("ㄔㄡ", "抽臭仇愁瞅丑绸踌躊綢酬稠侴俦帱惆杻犨畴瘳筹雠椆偢儔幬搊殠疇篘籌裯讎讐酧醜醻"),
++    ("ㄔㄡˇ", "瞅丑侴杻偢醜"),
++    ("ㄔㄡˉ", "抽犨瘳搊篘"),
++    ("ㄔㄡˊ", "仇愁绸踌躊綢酬稠俦帱惆畴筹雠椆儔幬疇籌裯讎讐酧醻"),
++    ("ㄔㄡˋ", "臭殠"),
++    ("ㄔㄢ", "产產颤顫蝉蟬缠纏铲鏟搀攙阐闡馋饞冁刬啴婵孱巉廛忏掺浐潺澶瀍禅羼蒇蟾襜觇谄谗躔辿镡镵韂骣儳旵梴僝剗剷嘽囅嬋懺滻産禪讒辴"),
++    ("ㄔㄢˇ", "产產铲鏟阐闡冁啴浐蒇谄骣旵剗剷嘽囅滻産辴"),
++    ("ㄔㄢˉ", "搀攙掺襜觇辿梴"),
++    ("ㄔㄢˊ", "蝉蟬缠纏馋饞婵孱巉廛潺澶瀍禅蟾谗躔镡镵儳僝嬋禪讒"),
++    ("ㄔㄢˋ", "颤顫刬忏羼韂懺"),
++    ("ㄔㄣ", "沉晨趁尘塵衬襯陈陳臣忱嗔宸抻榇沈琛疢瞋碜谌谶辰郴龀梣煁儭嚫捵櫬硶磣訦趂趻踸"),
++    ("ㄔㄣˇ", "碜硶磣趻踸"),
++    ("ㄔㄣˉ", "嗔抻琛瞋郴捵"),
++    ("ㄔㄣˊ", "沉晨尘塵陈陳臣忱宸沈谌辰梣煁訦"),
++    ("ㄔㄣˋ", "趁衬襯榇疢谶龀儭嚫櫬趂"),
++    ("ㄔㄤ", "常场場厂廠唱肠腸倡尝嘗敞畅暢偿償伥娼嫦徜怅惝昌昶氅猖苌菖阊鬯鲳鲿倀厰嚐塲悵瑒萇鋹韔"),
++    ("ㄔㄤˇ", "场場厂廠敞惝昶氅厰鋹"),
++    ("ㄔㄤˉ", "伥娼昌猖菖阊鲳倀"),
++    ("ㄔㄤˊ", "常肠腸尝嘗偿償嫦徜苌鲿嚐塲萇"),
++    ("ㄔㄤˋ", "唱倡畅暢怅鬯悵瑒韔"),
++    ("ㄔㄥ", "成程城称稱承乘诚誠呈撑撐惩秤懲丞偁埕塍宬晟枨柽橙澂澄牚牚琤瞠蛏裎赪逞酲铖骋庱憕珵珹堘棖椉檉蟶郕"),
++    ("ㄔㄥˇ", "逞骋庱"),
++    ("ㄔㄥˉ", "称稱撑撐偁柽牚琤瞠蛏赪檉蟶"),
++    ("ㄔㄥˊ", "成程城承乘诚誠呈惩懲丞埕塍宬晟枨橙澂澄裎酲铖憕珵珹堘棖椉郕"),
++    ("ㄔㄥˋ", "秤牚"),
++    ("ㄔㄨ", "出处處除初础礎楚触觸厨廚储儲躇锄鋤畜矗亍俶刍怵憷搐摴斶杵楮樗橱滁绌蜍褚蹰雏黜濋琡処幮櫥歜滀篨耡芻躕雛鶵齣"),
++    ("ㄔㄨˇ", "础礎楚储儲杵楮褚濋処"),
++    ("ㄔㄨˉ", "出初摴樗齣"),
++    ("ㄔㄨˊ", "除厨廚躇锄鋤刍橱滁蜍蹰雏幮櫥篨耡芻躕雛鶵"),
++    ("ㄔㄨˋ", "处處触觸畜矗亍俶怵憷搐斶绌黜琡歜滀"),
++    ("ㄔㄨㄚ", "歘"),
++    ("ㄔㄨㄚˉ", "歘"),
++    ("ㄔㄨㄛ", "惙戳绰踔辍逴龊娖歠辵"),
++    ("ㄔㄨㄛˉ", "戳踔逴"),
++    ("ㄔㄨㄛˋ", "惙绰辍龊娖歠辵"),
++    ("ㄔㄨㄞ", "揣啜搋踹膗膪"),
++    ("ㄔㄨㄞˉ", "揣搋"),
++    ("ㄔㄨㄞˊ", "膗"),
++    ("ㄔㄨㄞˋ", "啜踹膪"),
++    ("ㄔㄨㄟ", "吹垂捶锤錘炊圌棰槌陲倕搥箠鎚"),
++    ("ㄔㄨㄟˉ", "吹炊"),
++    ("ㄔㄨㄟˊ", "垂捶锤錘圌棰槌陲倕搥箠鎚"),
++    ("ㄔㄨㄢ", "船传傳穿串喘川椽氚舛遄钏僢篅舡舩踳"),
++    ("ㄔㄨㄢˇ", "喘舛僢踳"),
++    ("ㄔㄨㄢˉ", "穿川氚"),
++    ("ㄔㄨㄢˊ", "船传傳椽遄篅舡舩"),
++    ("ㄔㄨㄢˋ", "串钏"),
++    ("ㄔㄨㄣ", "春纯純唇鹑鶉淳堾椿莼蝽蠢醇瑃惷旾漘脣蓴"),
++    ("ㄔㄨㄣˇ", "蠢惷"),
++    ("ㄔㄨㄣˉ", "春堾椿蝽瑃旾"),
++    ("ㄔㄨㄣˊ", "纯純唇鹑鶉淳莼醇漘脣蓴"),
++    ("ㄔㄨㄤ", "创創床窗闯闖噇幢怆疮凔剏剙愴牀牎牕瘡窓窻"),
++    ("ㄔㄨㄤˇ", "闯闖"),
++    ("ㄔㄨㄤˉ", "窗疮牎牕瘡窓窻"),
++    ("ㄔㄨㄤˊ", "床噇幢牀"),
++    ("ㄔㄨㄤˋ", "创創怆凔剏剙愴"),
++    ("ㄔㄨㄥ", "虫冲沖充崇憧宠忡翀舂艟茺铳埫摏漴珫寵憃罿蟲衝"),
++    ("ㄔㄨㄥˇ", "宠埫寵"),
++    ("ㄔㄨㄥˉ", "冲沖充憧忡翀舂艟茺摏珫憃罿衝"),
++    ("ㄔㄨㄥˊ", "虫崇漴蟲"),
++    ("ㄔㄨㄥˋ", "铳"),
++    ("ㄕ", "是时時十事实實使世师師石识识識識史市始式失士示势勢室视視试試适適食施湿濕诗詩释驶釋駛蚀蝕拾氏饰飾逝誓狮獅侍尸屎匙拭仕嗜噬埘奭弑恃柿栻浉湜炻矢祏筮舐莳蓍虱螫襫谥豕贳轼酾铈鲥鲺鸤鼫媞邿卋塒寔屍峕昰柹溮溼澨葹蒔蝨諡辻鰣鰤"),
++    ("ㄕˇ", "使史始驶駛屎矢豕"),
++    ("ㄕˉ", "师師失施湿濕诗詩狮獅尸浉蓍虱酾鲺鸤邿屍溮溼葹蝨鰤"),
++    ("ㄕˊ", "时時十实實石识識食蚀蝕拾埘湜炻祏莳鲥鼫塒寔峕蒔辻鰣"),
++    ("ㄕˋ", "是事世识識市式士示势勢室视視试試适適释釋氏饰飾逝誓侍拭仕嗜噬奭弑恃柿栻筮舐螫襫谥贳轼铈媞卋昰柹澨諡"),
++    ("ㄕ˙", "匙"),
++    ("ㄕㄚ", "沙杀殺啥纱紗傻砂刹厦煞廈剎霎唼嗄歃痧莎裟铩鲨儍箑鎩"),
++    ("ㄕㄚˇ", "傻儍"),
++    ("ㄕㄚˉ", "沙杀殺纱紗砂刹煞剎痧莎裟铩鲨鎩"),
++    ("ㄕㄚˊ", "啥"),
++    ("ㄕㄚˋ", "厦廈霎唼嗄歃箑"),
++    ("ㄕㄜ", "社设設射摄攝蛇舍舍舌涉佘厍奢慑歙滠猞畬畲赊赦麝慴懾捨灄虵"),
++    ("ㄕㄜˇ", "舍捨"),
++    ("ㄕㄜˉ", "奢猞畬畲赊"),
++    ("ㄕㄜˊ", "蛇舌佘虵"),
++    ("ㄕㄜˋ", "社设設射摄攝舍涉厍慑歙滠赦麝慴懾灄"),
++    ("ㄕㄞ", "晒筛篩曬釃"),
++    ("ㄕㄞˉ", "筛篩釃"),
++    ("ㄕㄞˋ", "晒曬"),
++    ("ㄕㄟ", "谁誰"),
++    ("ㄕㄟˊ", "谁誰"),
++    ("ㄕㄠ", "少烧燒绍紹稍哨梢捎劭勺杓潲筲艄芍苕蛸邵韶柖玿睄卲"),
++    ("ㄕㄠˇ", "少"),
++    ("ㄕㄠˉ", "烧燒稍梢捎筲艄蛸"),
++    ("ㄕㄠˊ", "勺杓芍苕韶柖玿"),
++    ("ㄕㄠˋ", "绍紹哨劭潲邵睄卲"),
++    ("ㄕㄡ", "手受收首守授瘦售兽獸寿壽狩绶艏収夀"),
++    ("ㄕㄡˇ", "手首守艏"),
++    ("ㄕㄡˉ", "收収"),
++    ("ㄕㄡˋ", "受授瘦售兽獸寿壽狩绶夀"),
++    ("ㄕㄢ", "山闪閃善衫扇杉珊删剡埏墡姗嬗擅汕潸煽疝缮膳膻舢芟苫蟮讪赡跚鄯钐陕骟鳝嶦晱刪墠姍搧柵澘痁睒羶赸鐥陝饍鱓鿃"),
++    ("ㄕㄢˇ", "闪閃陕晱睒陝鿃"),
++    ("ㄕㄢˉ", "山衫杉珊删埏姗潸煽膻舢芟苫跚钐刪姍搧柵澘痁羶"),
++    ("ㄕㄢˋ", "善扇剡墡嬗擅汕疝缮膳蟮讪赡鄯骟鳝嶦墠赸鐥饍鱓"),
++    ("ㄕㄣ", "什甚身神深伸婶嬸审審慎渗滲申绅紳呻侁哂娠屾棽椹沈燊珅甡瘆瞫矧砷肾胂莘蜃诜谂鲹昚渖瀋瘮眘籸腎葠蓡讅鰺"),
++    ("ㄕㄣˇ", "婶嬸审審哂沈瞫矧谂渖瀋讅"),
++    ("ㄕㄣˉ", "身深伸申绅紳呻侁娠屾棽燊珅甡砷莘诜鲹籸葠蓡鰺"),
++    ("ㄕㄣˊ", "什神"),
++    ("ㄕㄣˋ", "甚慎渗滲椹瘆肾胂蜃昚瘮眘腎"),
++    ("ㄕㄤ", "上商伤傷尚赏賞裳晌垧墒殇熵绱觞殤觴鞝"),
++    ("ㄕㄤˇ", "赏賞晌垧"),
++    ("ㄕㄤˉ", "商伤傷墒殇熵觞殤觴"),
++    ("ㄕㄤˋ", "上尚绱鞝"),
++    ("ㄕㄤ˙", "裳"),
++    ("ㄕㄥ", "生声聲胜勝省剩升牲绳繩盛圣聖嵊昇甥眚笙陞湦賸"),
++    ("ㄕㄥˇ", "省眚"),
++    ("ㄕㄥˉ", "生声聲升牲昇甥笙陞湦"),
++    ("ㄕㄥˊ", "绳繩"),
++    ("ㄕㄥˋ", "胜勝剩盛圣聖嵊賸"),
++    ("ㄕㄨ", "书書数數术朮树樹熟属屬束输輸叔舒述殊鼠蔬梳竖豎署疏枢樞暑薯倏塾墅姝孰庶恕戍抒摅曙殳毹沭淑漱澍秫纾腧菽蜀赎鄃黍婌陎隃倐儵尗攄疎癙竪藷術裋贖"),
++    ("ㄕㄨˇ", "属屬鼠署暑薯曙蜀黍癙藷"),
++    ("ㄕㄨˉ", "书書输輸叔舒殊蔬梳疏枢樞倏姝抒摅殳毹淑纾菽鄃陎倐儵尗攄疎"),
++    ("ㄕㄨˊ", "熟塾孰秫赎婌贖"),
++    ("ㄕㄨˋ", "数數术朮树樹束述竖豎墅庶恕戍沭漱澍腧隃竪術裋"),
++    ("ㄕㄨㄚ", "刷唰耍"),
++    ("ㄕㄨㄚˇ", "耍"),
++    ("ㄕㄨㄚˉ", "刷唰"),
++    ("ㄕㄨㄛ", "说說烁爍妁搠朔槊硕蒴铄矟鑠"),
++    ("ㄕㄨㄛˉ", "说說"),
++    ("ㄕㄨㄛˋ", "烁爍妁搠朔槊硕蒴铄矟鑠"),
++    ("ㄕㄨㄞ", "摔甩蟀衰帅帥"),
++    ("ㄕㄨㄞˇ", "甩"),
++    ("ㄕㄨㄞˉ", "摔衰"),
++    ("ㄕㄨㄞˋ", "蟀帅帥"),
++    ("ㄕㄨㄟ", "水誰睡税稅帨"),
++    ("ㄕㄨㄟˇ", "水"),
++    ("ㄕㄨㄟˊ", "誰"),
++    ("ㄕㄨㄟˋ", "睡税稅帨"),
++    ("ㄕㄨㄢ", "拴栓涮闩腨"),
++    ("ㄕㄨㄢˉ", "拴栓闩"),
++    ("ㄕㄨㄢˋ", "涮腨"),
++    ("ㄕㄨㄣ", "顺順吮楯瞬舜"),
++    ("ㄕㄨㄣˇ", "吮楯"),
++    ("ㄕㄨㄣˋ", "顺順瞬舜"),
++    ("ㄕㄨㄤ", "双雙霜爽孀礵骦鹴塽"),
++    ("ㄕㄨㄤˇ", "爽塽"),
++    ("ㄕㄨㄤˉ", "双雙霜孀礵骦鹴"),
++    ("ㄖ", "日驲"),
++    ("ㄖˋ", "日驲"),
++    ("ㄖㄜ", "热熱惹"),
++    ("ㄖㄜˇ", "惹"),
++    ("ㄖㄜˋ", "热熱"),
++    ("ㄖㄠ", "绕繞扰擾饶饒娆桡荛嬈橈蕘"),
++    ("ㄖㄠˇ", "扰擾"),
++    ("ㄖㄠˊ", "饶饒娆桡荛嬈橈蕘"),
++    ("ㄖㄠˋ", "绕繞"),
++    ("ㄖㄡ", "肉柔揉糅蹂鞣煣"),
++    ("ㄖㄡˊ", "柔揉糅蹂鞣煣"),
++    ("ㄖㄡˋ", "肉"),
++    ("ㄖㄢ", "然燃染冉苒蚺髯冄蚦髥"),
++    ("ㄖㄢˇ", "染冉苒冄"),
++    ("ㄖㄢˊ", "然燃蚺髯蚦髥"),
++    ("ㄖㄣ", "人认認任忍韧韌仁仞刃壬妊稔纫纴荏葚衽讱轫饪刄姙牣絍袵靭餁"),
++    ("ㄖㄣˇ", "忍稔荏"),
++    ("ㄖㄣˊ", "人仁壬"),
++    ("ㄖㄣˋ", "认認任韧韌仞刃妊纫纴葚衽讱轫饪刄姙牣絍袵靭餁"),
++    ("ㄖㄤ", "让讓嚷壤儴攘瀼瓤禳穰蘘勷"),
++    ("ㄖㄤˇ", "嚷壤攘"),
++    ("ㄖㄤˊ", "儴瀼瓤禳穰蘘勷"),
++    ("ㄖㄤˋ", "让讓"),
++    ("ㄖㄥ", "仍扔礽"),
++    ("ㄖㄥˉ", "扔"),
++    ("ㄖㄥˊ", "仍礽"),
++    ("ㄖㄨ", "如入乳辱蠕儒嚅孺汝洳溽濡缛茹蓐薷褥襦铷颥嬬擩蝡鄏"),
++    ("ㄖㄨˇ", "乳辱汝擩鄏"),
++    ("ㄖㄨˊ", "如蠕儒嚅孺濡茹薷襦铷颥嬬蝡"),
++    ("ㄖㄨˋ", "入洳溽缛蓐褥"),
++    ("ㄖㄨㄚ", "挼"),
++    ("ㄖㄨㄚˊ", "挼"),
++    ("ㄖㄨㄛ", "弱若偌婼爇箬蒻鄀焫篛"),
++    ("ㄖㄨㄛˋ", "弱若偌婼爇箬蒻鄀焫篛"),
++    ("ㄖㄨㄟ", "锐銳枘汭瑞睿芮蕊蕤蚋叡橤繠蕋蘂蜹"),
++    ("ㄖㄨㄟˇ", "蕊橤繠蕋蘂"),
++    ("ㄖㄨㄟˊ", "蕤"),
++    ("ㄖㄨㄟˋ", "锐銳枘汭瑞睿芮蚋叡蜹"),
++    ("ㄖㄨㄢ", "软軟堧阮媆瓀壖朊耎輭"),
++    ("ㄖㄨㄢˇ", "软軟阮媆瓀朊耎輭"),
++    ("ㄖㄨㄢˊ", "堧壖"),
++    ("ㄖㄨㄣ", "润潤闰"),
++    ("ㄖㄨㄣˋ", "润潤闰"),
++    ("ㄖㄨㄥ", "容荣榮溶绒絨融熔茸榕冗嵘戎瑢蓉蝾狨镕宂嶸氄羢肜蠑鎔"),
++    ("ㄖㄨㄥˇ", "冗宂氄"),
++    ("ㄖㄨㄥˊ", "容荣榮溶绒絨融熔茸榕嵘戎瑢蓉蝾狨镕嶸羢肜蠑鎔"),
++    ("ㄗ", "子自资資字仔紫姿滋姊籽兹咨嗞孜孳嵫恣梓淄渍滓眦秭笫粢缁耔觜訾赀趑辎锱镃髭鲻鼒龇虸鄑倳剚呰啙牸眥胔胾茲諮趦"),
++    ("ㄗˇ", "子仔紫姊籽梓滓秭笫耔訾虸呰啙"),
++    ("ㄗˉ", "资資姿滋兹咨嗞孜孳嵫淄粢缁觜赀趑辎锱镃髭鲻鼒龇鄑茲諮趦"),
++    ("ㄗˋ", "自字恣渍眦倳剚牸眥胔胾"),
++    ("ㄗㄚ", "杂雜砸咂咋匝拶臜偺喒帀紥紮襍"),
++    ("ㄗㄚˇ", "咋"),
++    ("ㄗㄚˉ", "咂匝拶臜帀紥紮"),
++    ("ㄗㄚˊ", "杂雜砸偺喒襍"),
++    ("ㄗㄜ", "则則责責择擇仄啧帻昃泽笮箦舴赜迮澤齚"),
++    ("ㄗㄜˊ", "则則责責择擇啧帻泽笮箦舴赜迮澤齚"),
++    ("ㄗㄜˋ", "仄昃"),
++    ("ㄗㄞ", "在再灾災载載栽宰崽哉甾傤烖菑"),
++    ("ㄗㄞˇ", "宰崽"),
++    ("ㄗㄞˉ", "灾災栽哉甾烖菑"),
++    ("ㄗㄞˋ", "在再载載傤"),
++    ("ㄗㄟ", "贼賊鲗"),
++    ("ㄗㄟˊ", "贼賊鲗"),
++    ("ㄗㄠ", "造早遭糟皂凿鑿躁燥灶澡枣棗噪唣慥璪簉藻蚤唕皁竈譟"),
++    ("ㄗㄠˇ", "早澡枣棗璪藻蚤"),
++    ("ㄗㄠˉ", "遭糟"),
++    ("ㄗㄠˊ", "凿鑿"),
++    ("ㄗㄠˋ", "造皂躁燥灶噪唣慥簉唕皁竈譟"),
++    ("ㄗㄡ", "走奏揍诹邹鄹陬驺鲰郰鄒騶"),
++    ("ㄗㄡˇ", "走"),
++    ("ㄗㄡˉ", "诹邹鄹陬驺鲰郰鄒騶"),
++    ("ㄗㄡˋ", "奏揍"),
++    ("ㄗㄢ", "咱赞贊暂暫攒攢昝瓒簪糌趱酂錾寁儹噆桚讚賛"),
++    ("ㄗㄢˇ", "攒攢昝趱寁儹噆桚"),
++    ("ㄗㄢˉ", "簪糌"),
++    ("ㄗㄢˊ", "咱"),
++    ("ㄗㄢˋ", "赞贊暂暫瓒酂錾讚賛"),
++    ("ㄗㄣ", "怎谮"),
++    ("ㄗㄣˇ", "怎"),
++    ("ㄗㄣˋ", "谮"),
++    ("ㄗㄤ", "脏臟葬奘牂臧赃驵贓贜髒"),
++    ("ㄗㄤˇ", "驵"),
++    ("ㄗㄤˉ", "牂臧赃贓贜髒"),
++    ("ㄗㄤˋ", "脏臟葬奘"),
++    ("ㄗㄥ", "增憎甑矰缯罾赠锃鄫"),
++    ("ㄗㄥˉ", "增憎矰缯罾鄫"),
++    ("ㄗㄥˋ", "甑赠锃"),
++    ("ㄗㄨ", "组組族祖足阻租俎卒崒菹诅镞珇崪葅"),
++    ("ㄗㄨˇ", "组組祖阻俎诅珇"),
++    ("ㄗㄨˉ", "租菹葅"),
++    ("ㄗㄨˊ", "族足卒崒镞崪"),
++    ("ㄗㄨㄛ", "作做坐左座昨琢佐唑嘬岞怍捽祚胙酢阼筰"),
++    ("ㄗㄨㄛˇ", "左佐"),
++    ("ㄗㄨㄛˉ", "嘬"),
++    ("ㄗㄨㄛˊ", "昨琢捽筰"),
++    ("ㄗㄨㄛˋ", "作做坐座唑岞怍祚胙酢阼"),
++    ("ㄗㄨㄟ", "最嘴罪醉槜蕞晬檇辠"),
++    ("ㄗㄨㄟˇ", "嘴"),
++    ("ㄗㄨㄟˋ", "最罪醉槜蕞晬檇辠"),
++    ("ㄗㄨㄢ", "钻鑽攥纂缵躜"),
++    ("ㄗㄨㄢˇ", "纂缵"),
++    ("ㄗㄨㄢˉ", "钻鑽躜"),
++    ("ㄗㄨㄢˋ", "攥"),
++    ("ㄗㄨㄣ", "尊遵撙樽鳟僔噂嶟捘罇"),
++    ("ㄗㄨㄣˇ", "撙僔噂"),
++    ("ㄗㄨㄣˉ", "尊遵樽鳟嶟罇"),
++    ("ㄗㄨㄣˋ", "捘"),
++    ("ㄗㄨㄥ", "总總综綜宗纵縱踪蹤偬棕疭粽腙鬃倧鬷傯捴摠椶瘲糉縂騌"),
++    ("ㄗㄨㄥˇ", "总總偬傯捴摠縂"),
++    ("ㄗㄨㄥˉ", "综綜宗踪蹤棕腙鬃倧鬷椶騌"),
++    ("ㄗㄨㄥˋ", "纵縱疭粽瘲糉"),
++    ("ㄘ", "次此刺磁词詞瓷伺辞辭雌慈佽呲泚疵祠糍茈茨赐跐鹚玼莿甆辤餈"),
++    ("ㄘˇ", "此泚玼"),
++    ("ㄘˉ", "呲疵跐"),
++    ("ㄘˊ", "磁词詞瓷辞辭雌慈祠糍茈茨鹚甆辤餈"),
++    ("ㄘˋ", "次刺伺佽赐莿"),
++    ("ㄘㄚ", "擦嚓礤"),
++    ("ㄘㄚˇ", "礤"),
++    ("ㄘㄚˉ", "擦嚓"),
++    ("ㄘㄜ", "策测測侧側册冊厕廁恻筞筴"),
++    ("ㄘㄜˋ", "策测測侧側册冊厕廁恻筞筴"),
++    ("ㄘㄞ", "才材采菜财財彩猜踩裁偲睬蔡倸埰寀採綵纔跴"),
++    ("ㄘㄞˇ", "采彩踩睬倸寀採綵跴"),
++    ("ㄘㄞˉ", "猜偲"),
++    ("ㄘㄞˊ", "才材财財裁纔"),
++    ("ㄘㄞˋ", "菜蔡埰"),
++    ("ㄘㄠ", "草操槽糙嘈曹漕艚螬懆艸騲"),
++    ("ㄘㄠˇ", "草懆艸騲"),
++    ("ㄘㄠˉ", "操糙"),
++    ("ㄘㄠˊ", "槽嘈曹漕艚螬"),
++    ("ㄘㄡ", "凑湊腠辏"),
++    ("ㄘㄡˋ", "凑湊腠辏"),
++    ("ㄘㄢ", "参參残殘蚕蠶惨慘餐灿燦惭慚璨粲骖黪慙憯摻湌穇篸飡驂黲"),
++    ("ㄘㄢˇ", "惨慘黪憯穇篸黲"),
++    ("ㄘㄢˉ", "参參餐骖湌飡驂"),
++    ("ㄘㄢˊ", "残殘蚕蠶惭慚慙"),
++    ("ㄘㄢˋ", "灿燦璨粲摻"),
++    ("ㄘㄣ", "岑涔"),
++    ("ㄘㄣˊ", "岑涔"),
++    ("ㄘㄤ", "藏舱艙苍蒼仓倉伧沧鸧傖滄鶬"),
++    ("ㄘㄤˉ", "舱艙苍蒼仓倉伧沧鸧傖滄鶬"),
++    ("ㄘㄤˊ", "藏"),
++    ("ㄘㄥ", "层層曾蹭噌嶒"),
++    ("ㄘㄥˉ", "噌"),
++    ("ㄘㄥˊ", "层層曾嶒"),
++    ("ㄘㄥˋ", "蹭"),
++    ("ㄘㄨ", "粗促醋簇徂槭殂猝蔟蹙蹴憱觕踧蹵麁麤"),
++    ("ㄘㄨˉ", "粗觕麁麤"),
++    ("ㄘㄨˊ", "徂殂"),
++    ("ㄘㄨˋ", "促醋簇槭猝蔟蹙蹴憱踧蹵"),
++    ("ㄘㄨㄛ", "错錯措挫搓厝嵯撮痤矬磋脞莝蹉锉鹾棤瑳剉剒斮鹺"),
++    ("ㄘㄨㄛˇ", "脞"),
++    ("ㄘㄨㄛˉ", "搓撮磋蹉瑳"),
++    ("ㄘㄨㄛˊ", "嵯痤矬鹾鹺"),
++    ("ㄘㄨㄛˋ", "错錯措挫厝莝锉棤剉剒斮"),
++    ("ㄘㄨㄟ", "脆摧催粹啐崔悴榱毳淬璀瘁缞翠萃漼倅焠獕脃脺膵"),
++    ("ㄘㄨㄟˇ", "璀漼"),
++    ("ㄘㄨㄟˉ", "摧催崔榱缞獕"),
++    ("ㄘㄨㄟˋ", "脆粹啐悴毳淬瘁翠萃倅焠脃脺膵"),
++    ("ㄘㄨㄢ", "窜竄撺汆爨篡蹿镩攛欑躥鑹"),
++    ("ㄘㄨㄢˉ", "撺汆蹿镩攛躥鑹"),
++    ("ㄘㄨㄢˊ", "欑"),
++    ("ㄘㄨㄢˋ", "窜竄爨篡"),
++    ("ㄘㄨㄣ", "村存寸忖皴邨刌吋踆"),
++    ("ㄘㄨㄣˇ", "忖刌"),
++    ("ㄘㄨㄣˉ", "村皴邨踆"),
++    ("ㄘㄨㄣˊ", "存"),
++    ("ㄘㄨㄣˋ", "寸吋"),
++    ("ㄘㄨㄥ", "从從匆聪聰丛叢囱囪葱蔥枞淙熜琮璁苁骢悰怱悤樅樷瑽蓯藂鏦"),
++    ("ㄘㄨㄥˉ", "匆聪聰囱囪葱蔥枞熜璁苁骢怱悤樅瑽蓯鏦"),
++    ("ㄘㄨㄥˊ", "从從丛叢淙琮悰樷藂"),
++    ("ㄙ", "四思死似司丝絲私斯撕饲飼嘶兕凘厮咝嗣姒寺巳汜泗涘澌祀笥缌耜肆虒蛳锶飔驷鸶楒佀厶噝廝禩竢罳螄飤鷥"),
++    ("ㄙˇ", "死"),
++    ("ㄙˉ", "思司丝絲私斯撕嘶凘厮咝澌缌虒蛳锶飔鸶楒厶噝廝罳螄鷥"),
++    ("ㄙˋ", "四似饲飼兕嗣姒寺巳汜泗涘祀笥耜肆驷佀禩竢飤"),
++    ("ㄙㄚ", "撒洒萨薩仨卅挲潵脎靸飒挱摋灑"),
++    ("ㄙㄚˇ", "洒潵靸灑"),
++    ("ㄙㄚˉ", "撒仨挲挱"),
++    ("ㄙㄚˋ", "萨薩卅脎飒摋"),
++    ("ㄙㄜ", "色啬涩瑟穑铯璱嗇澀澁濇穡"),
++    ("ㄙㄜˋ", "色啬涩瑟穑铯璱嗇澀澁濇穡"),
++    ("ㄙㄞ", "赛賽塞腮噻鳃揌毸顋"),
++    ("ㄙㄞˉ", "塞腮噻鳃揌毸顋"),
++    ("ㄙㄞˋ", "赛賽"),
++    ("ㄙㄠ", "嫂扫掃搔埽瘙缫臊骚溞氉"),
++    ("ㄙㄠˇ", "嫂扫掃"),
++    ("ㄙㄠˉ", "搔缫臊骚溞"),
++    ("ㄙㄠˋ", "埽瘙氉"),
++    ("ㄙㄡ", "搜嗽艘叟嗖嗾廋擞溲瞍蒐薮螋锼飕馊叜擻藪"),
++    ("ㄙㄡˇ", "叟嗾擞瞍薮叜擻藪"),
++    ("ㄙㄡˉ", "搜艘嗖廋溲蒐螋锼飕馊"),
++    ("ㄙㄡˋ", "嗽"),
++    ("ㄙㄢ", "三散伞傘叁毵糁馓弎毿糝繖"),
++    ("ㄙㄢˇ", "伞傘糁馓糝繖"),
++    ("ㄙㄢˉ", "三叁毵弎毿"),
++    ("ㄙㄢˋ", "散"),
++    ("ㄙㄣ", "森"),
++    ("ㄙㄣˉ", "森"),
++    ("ㄙㄤ", "嗓丧喪桑搡磉颡"),
++    ("ㄙㄤˇ", "嗓搡磉颡"),
++    ("ㄙㄤˉ", "桑"),
++    ("ㄙㄤˋ", "丧喪"),
++    ("ㄙㄥ", "僧"),
++    ("ㄙㄥˉ", "僧"),
++    ("ㄙㄨ", "速诉訴素肃肅塑宿俗苏蘇僳嗉夙愫涑溯甦稣窣簌粟蔌觫谡蹜酥骕鹔傃囌愬泝膆遡驌鷫"),
++    ("ㄙㄨˉ", "苏蘇甦稣窣酥囌"),
++    ("ㄙㄨˊ", "俗"),
++    ("ㄙㄨˋ", "速诉訴素肃肅塑宿僳嗉夙愫涑溯簌粟蔌觫谡蹜骕鹔傃愬泝膆遡驌鷫"),
++    ("ㄙㄨㄛ", "所缩縮索锁鎖嗦琐瑣唆唢嗍娑桫梭睃羧蓑洓溹璅簑"),
++    ("ㄙㄨㄛˇ", "所索锁鎖琐瑣唢洓溹璅"),
++    ("ㄙㄨㄛˉ", "缩縮嗦唆嗍娑桫梭睃羧蓑簑"),
++    ("ㄙㄨㄟ", "随隨虽雖岁歲碎隧穗濉燧眭睢祟穟绥荽谇遂邃隋髓旞璲襚嵗歳繐"),
++    ("ㄙㄨㄟˇ", "髓"),
++    ("ㄙㄨㄟˉ", "虽雖濉眭睢荽"),
++    ("ㄙㄨㄟˊ", "随隨绥隋"),
++    ("ㄙㄨㄟˋ", "岁歲碎隧穗燧祟穟谇遂邃旞璲襚嵗歳繐"),
++    ("ㄙㄨㄢ", "算酸蒜狻痠祘筭"),
++    ("ㄙㄨㄢˉ", "酸狻痠"),
++    ("ㄙㄨㄢˋ", "算蒜祘筭"),
++    ("ㄙㄨㄣ", "损損孙孫榫狲笋荪隼飧猻筍簨蓀飱"),
++    ("ㄙㄨㄣˇ", "损損榫笋隼筍簨"),
++    ("ㄙㄨㄣˉ", "孙孫狲荪飧猻蓀飱"),
++    ("ㄙㄨㄥ", "送松耸聳颂頌讼訟诵誦凇娀宋崧嵩忪怂悚淞竦菘慫鬆"),
++    ("ㄙㄨㄥˇ", "耸聳怂悚竦慫"),
++    ("ㄙㄨㄥˉ", "松凇娀崧嵩忪淞菘鬆"),
++    ("ㄙㄨㄥˋ", "送颂頌讼訟诵誦宋"),
++    ("ㄚ", "啊阿锕吖"),
++    ("ㄚˉ", "阿锕吖"),
++    ("ㄚ˙", "啊"),
++    ("ㄛ", "喔噢哦"),
++    ("ㄛˉ", "喔噢"),
++    ("ㄛˊ", "哦"),
++    ("ㄜ", "饿餓恶惡额額鹅鵝呃愕鳄鱷俄峨蛾厄噩垩娥婀屙扼涐腭苊莪萼讹谔轭遏鄂锇锷颚鹗堨姶崿吪呝噁囮堊娿峩戹搤痾譌阨鵞齶"),
++    ("ㄜˇ", "噁"),
++    ("ㄜˉ", "婀屙娿痾"),
++    ("ㄜˊ", "额額鹅鵝俄峨蛾娥涐莪讹锇吪囮峩譌鵞"),
++    ("ㄜˋ", "饿餓恶惡呃愕鳄鱷厄噩垩扼腭苊萼谔轭遏鄂锷颚鹗堨姶崿呝堊戹搤阨齶"),
++    ("ㄞ", "爱愛哎挨碍礙哀矮癌埃蔼藹隘叆唉嗌嗳嫒暧欸毐瑷皑砹艾锿霭噯娭嬡捱曖璦皚硋薆靉"),
++    ("ㄞˇ", "矮蔼藹嗳欸毐霭"),
++    ("ㄞˉ", "哎挨哀埃唉锿噯娭"),
++    ("ㄞˊ", "癌皑捱皚"),
++    ("ㄞˋ", "爱愛碍礙隘叆嗌嫒暧瑷砹艾嬡曖璦硋薆靉"),
++    ("ㄟ", "誒诶"),
++    ("ㄟˊ", "誒诶"),
++    ("ㄠ", "傲袄襖凹熬嗷坳奡奥媪岙嶅廒懊拗敖澳獒璈翱聱薁螯遨鏊鏖隩骜鳌厫垇嶴慠抝爊翺謷隞鼇"),
++    ("ㄠˇ", "袄襖媪抝"),
++    ("ㄠˉ", "凹爊"),
++    ("ㄠˊ", "熬嗷嶅廒敖獒璈翱聱螯遨鏖鳌厫翺謷隞鼇"),
++    ("ㄠˋ", "傲坳奡奥岙懊拗澳薁鏊隩骜垇嶴慠"),
++    ("ㄡ", "偶欧歐鸥鷗呕怄殴沤瓯耦藕讴嘔慪毆漚甌蕅謳"),
++    ("ㄡˇ", "偶呕耦藕嘔蕅"),
++    ("ㄡˉ", "欧歐鸥鷗殴瓯讴毆漚甌謳"),
++    ("ㄡˋ", "怄沤慪"),
++    ("ㄢ", "安按岸暗案俺氨鹌鵪黯垵埯庵桉犴盦胺谙铵鞍唵媕揞晻腤菴闇鞌"),
++    ("ㄢˇ", "俺埯铵唵揞"),
++    ("ㄢˉ", "安氨鹌鵪垵庵桉盦谙鞍媕腤菴鞌"),
++    ("ㄢˋ", "按岸暗案黯犴胺晻闇"),
++    ("ㄣ", "嗯恩摁蒽奀"),
++    ("ㄣˉ", "恩蒽奀"),
++    ("ㄣˋ", "摁"),
++    ("ㄣ˙", "嗯"),
++    ("ㄤ", "昂卬盎肮枊骯"),
++    ("ㄤˉ", "肮骯"),
++    ("ㄤˊ", "昂卬"),
++    ("ㄤˋ", "盎枊"),
++    ("ㄥ", "鞥"),
++    ("ㄥˉ", "鞥"),
++    ("ㄦ", "而儿兒二耳尔爾洱珥贰迩铒饵鲕鸸咡陑刵弍洏胹邇"),
++    ("ㄦˇ", "耳尔爾洱珥迩铒饵邇"),
++    ("ㄦˊ", "而儿兒鲕鸸陑洏胹"),
++    ("ㄦˋ", "二贰咡刵弍"),
++    ("ㄧ", "一以义義已意衣艺藝议議易医醫依益移亿億疑异異役仪儀忆憶椅遗遺译譯宜姨抑乙咦蚁蟻亦倚谊誼毅翼屹伊疫乂佚佾刈劓勚匜呓咿噫圯埸壹夷奕嫕宧峄嶷廙弈弋彝怡怿悒懿扅扆挹揖旖杙椸殪沂浥溢漪熠燚猗痍瘗癔眙矣祎簃繄绎缢羿翊翌翳肄胰臆舣苡薏蜴螠裔诒诣贻踦轶迤逸邑酏钇铱镒镱颐饴驿鹝鹢黟佁枍洢潩裛吚唈囈嫛寱嶧弌彜懌曀枻栧檥毉泆瘞瞖禕箷繹肊艤苅苢蓺螘觺訑詑讛迆迻顗饐驛鶃鹥"),
++    ("ㄧˇ", "以已椅乙蚁蟻倚扆旖矣舣苡踦酏钇佁檥艤苢螘顗"),
++    ("ㄧˉ", "一衣医醫依伊咿噫壹揖漪猗祎繄铱黟洢吚嫛弌毉禕鹥"),
++    ("ㄧˊ", "移疑仪儀遗遺宜姨咦匜圯夷宧嶷彝怡扅椸沂痍眙簃胰诒贻迤颐饴彜箷觺訑詑迆迻"),
++    ("ㄧˋ", "义義意艺藝议議易益亿億异異役忆憶译譯抑亦谊誼毅翼屹疫乂佚佾刈劓勚呓埸奕嫕峄廙弈弋怿悒懿挹杙殪浥溢熠燚瘗癔绎缢羿翊翌翳肄臆薏蜴螠裔诣轶逸邑镒镱驿鹝鹢枍潩裛唈囈寱嶧懌曀枻栧泆瘞瞖繹肊苅蓺讛饐驛鶃"),
++    ("ㄧㄚ", "呀压壓牙鸦鴉丫崖鸭鴨押讶訝芽亚亞轧軋衙蚜哑啞伢垭娅岈揠桠氩涯猰玡琊睚砑迓雅堐厓埡婭崕挜掗枒椏氬痖瘂鵶"),
++    ("ㄧㄚˇ", "哑啞雅痖瘂"),
++    ("ㄧㄚˉ", "压壓鸦鴉丫鸭鴨押垭桠埡枒椏鵶"),
++    ("ㄧㄚˊ", "牙崖芽衙蚜伢岈涯玡琊睚堐厓崕"),
++    ("ㄧㄚˋ", "讶訝亚亞轧軋娅揠氩猰砑迓婭挜掗氬"),
++    ("ㄧㄚ˙", "呀"),
++    ("ㄧㄛ", "哟喲唷"),
++    ("ㄧㄛˉ", "哟喲唷"),
++    ("ㄧㄝ", "也业業夜爷爺野叶葉液冶页頁倻噎掖揶晔曳椰烨耶腋谒邺铘靥馌亱埜壄抴暍曄燁爗鄴靨"),
++    ("ㄧㄝˇ", "也野冶埜壄"),
++    ("ㄧㄝˉ", "倻噎掖椰暍"),
++    ("ㄧㄝˊ", "爷爺揶耶铘"),
++    ("ㄧㄝˋ", "业業夜叶葉液页頁晔曳烨腋谒邺靥馌亱抴曄燁爗鄴靨"),
++    ("ㄧㄠ", "要药藥摇搖咬腰窑窯耀吆邀遥遙舀谣謠钥鑰垚夭妖姚尧峣幺徭曜杳爻猺珧瑶窅窈繇肴轺靿鳐鹞媱崾崾滧傜喓堯嶢殀燿窰袎飖餚齩"),
++    ("ㄧㄠˇ", "咬舀杳窅窈崾齩"),
++    ("ㄧㄠˉ", "腰吆邀夭妖幺喓殀"),
++    ("ㄧㄠˊ", "摇搖窑窯遥遙谣謠垚姚尧峣徭爻猺珧瑶繇肴轺鳐媱滧傜堯嶢窰飖餚"),
++    ("ㄧㄠˋ", "要药藥耀钥鑰曜靿鹞崾燿袎"),
++    ("ㄧㄡ", "有又由油右友游优優尤幼犹猶邮郵忧憂铀鈾悠诱誘佑侑卣呦囿宥幽攸柚牖猷疣祐羑耰莜莠莸蚰蚴蝣酉釉铕鱿鲉麀黝鼬槱浟斿狖肬蕕遊鄾"),
++    ("ㄧㄡˇ", "有友卣牖羑莠酉铕黝槱"),
++    ("ㄧㄡˉ", "优優忧憂悠呦幽攸耰麀鄾"),
++    ("ㄧㄡˊ", "由油游尤犹猶邮郵铀鈾猷疣莜莸蚰蝣鱿鲉浟斿肬蕕遊"),
++    ("ㄧㄡˋ", "又右幼诱誘佑侑囿宥柚祐蚴釉鼬狖"),
++    ("ㄧㄢ", "眼研验驗严嚴烟煙演言沿颜顏掩岩盐鹽厌厭燕延炎淹艳艷宴焰咽檐堰衍俨偃兖厣唁奄妍嫣崦弇彦恹扊掞晏棪湮滟焉焱琰甗砚筵罨胭腌芫蜒蝘觃谚谳赝郾鄢酽阉阎阏雁餍魇黡鼹墕嬿戭沇渰漹烻虤闫儼厴喭嚥姸嵒巖巘懕懨揅揜淊灧燄硏簷臙菸讌讞豔贗醃醼釅閆饜騐魘鴈鴳鷰黶鼴龑"),
++    ("ㄧㄢˇ", "眼演掩衍俨偃兖厣奄弇扊棪琰甗罨蝘郾魇黡鼹戭沇渰儼厴巘揜魘黶鼴龑"),
++    ("ㄧㄢˉ", "烟煙淹嫣崦恹湮焉胭腌鄢阉阏漹懕懨淊臙菸醃"),
++    ("ㄧㄢˊ", "研严嚴言沿颜顏岩盐鹽延炎檐妍筵芫蜒阎虤闫姸嵒巖揅硏簷閆"),
++    ("ㄧㄢˋ", "验驗厌厭燕艳艷宴焰咽堰唁彦掞晏滟焱砚觃谚谳赝酽雁餍墕嬿烻喭嚥灧燄讌讞豔贗醼釅饜騐鴈鴳鷰"),
++    ("ㄧㄣ", "因音引印银銀阴陰隐隱饮飲吟姻蚓吲喑嚚垠堙夤寅尹崟愔慭歅殷氤洇淫溵狺瘾禋窨胤茚茵荫蟫訚鄞铟霪骃龂龈珢硍垽婣婬崯廕慇憖檃櫽瘖癮蔭螾裀讔隂靷"),
++    ("ㄧㄣˇ", "引隐隱饮飲蚓吲尹瘾檃櫽癮螾讔靷"),
++    ("ㄧㄣˉ", "因音阴陰姻喑堙愔歅殷氤洇溵禋茵荫铟骃婣慇瘖蔭裀隂"),
++    ("ㄧㄣˊ", "银銀吟嚚垠夤寅崟淫狺蟫訚鄞霪龂龈珢硍婬崯"),
++    ("ㄧㄣˋ", "印慭窨胤茚垽廕憖"),
++    ("ㄧㄤ", "样樣阳陽养養央洋羊扬揚氧杨楊仰秧漾痒佯垟徉怏恙旸殃泱炀烊玚疡蛘钖鞅飏鸯咉羕敭暘煬瘍癢鍚颺"),
++    ("ㄧㄤˇ", "养養氧仰痒癢"),
++    ("ㄧㄤˉ", "央秧殃泱鞅鸯咉"),
++    ("ㄧㄤˊ", "阳陽洋羊扬揚杨楊佯垟徉旸炀烊玚疡蛘钖飏敭暘煬瘍鍚颺"),
++    ("ㄧㄤˋ", "样樣漾怏恙羕"),
++    ("ㄧㄥ", "应應影营營映英硬迎蝇蠅婴嬰鹰鷹萤螢莹瑩颖穎嘤媖媵嬴撄楹樱滢潆瀛瑛璎瘿盈缨罂膺茔荧莺萦蓥赢郢锳颍鹦溁塋暎瀅瀠熒甖籝籯縈罃譍鎣霙鶯鸎"),
++    ("ㄧㄥˇ", "影颖穎瘿郢颍"),
++    ("ㄧㄥˉ", "应應英婴嬰鹰鷹嘤媖撄樱瑛璎缨罂膺莺锳鹦甖罃譍霙鶯鸎"),
++    ("ㄧㄥˊ", "营營迎蝇蠅萤螢莹瑩嬴楹滢潆瀛盈茔荧萦蓥赢溁塋瀅瀠熒籝籯縈鎣"),
++    ("ㄧㄥˋ", "映硬媵暎"),
++    ("ㄨ", "物无無五屋误誤务務武午伍舞污雾霧乌悟烏侮捂诬誣呜蜈嗚仵兀勿吴吾唔圬坞妩婺寤屼巫庑忤怃戊晤杌梧毋洿浯焐牾珷痦芜芴迕邬郚鋈钨铻靰骛鹀鹉鹜鼯峿旿珸卼吳啎嘸塢娬嫵廡悞憮扤摀杇汙汚潕碔蕪鄔鎢阢隖"),
++    ("ㄨˇ", "五武午伍舞侮捂仵妩庑忤怃牾珷迕鹉旿啎嘸娬嫵廡憮摀潕碔"),
++    ("ㄨˉ", "屋污乌烏诬誣呜嗚圬巫洿邬钨杇汙汚鄔鎢"),
++    ("ㄨˊ", "无無蜈吴吾唔梧毋浯芜郚铻鹀鼯峿珸吳蕪"),
++    ("ㄨˋ", "物误誤务務雾霧悟兀勿坞婺寤屼戊晤杌焐痦芴鋈靰骛鹜卼塢悞扤阢隖"),
++    ("ㄨㄚ", "挖哇蛙瓦娃袜襪佤娲洼畖窊腽媧穵窪韤鼃"),
++    ("ㄨㄚˇ", "瓦佤"),
++    ("ㄨㄚˉ", "挖蛙娲洼畖窊媧穵窪鼃"),
++    ("ㄨㄚˊ", "娃"),
++    ("ㄨㄚˋ", "袜襪腽韤"),
++    ("ㄨㄚ˙", "哇"),
++    ("ㄨㄛ", "我握窝窩卧臥涡渦沃蜗蝸倭偓幄挝斡涴渥硪肟莴踒龌撾萵"),
++    ("ㄨㄛˇ", "我"),
++    ("ㄨㄛˉ", "窝窩涡渦蜗蝸倭挝莴踒撾萵"),
++    ("ㄨㄛˋ", "握卧臥沃偓幄斡涴渥硪肟龌"),
++    ("ㄨㄞ", "外歪崴喎"),
++    ("ㄨㄞˇ", "崴"),
++    ("ㄨㄞˉ", "歪喎"),
++    ("ㄨㄞˋ", "外"),
++    ("ㄨㄟ", "为為位委围圍伟偉微维維卫衛未危味唯威谓謂尾喂惟违違胃慰伪偽纬緯苇葦畏偎桅猬蝟巍亹圩娓尉嵬帏帷廆沩洈洧涠渭溦潍炜煨猥玮痿硙碨艉萎萎葳蔚薇诿逶闱隈隗霨韦韪魏鲔鳂鳚峗煟琟硊薳螱僞幃揻暐椳湋溈潙潿煒爲瑋痏磑罻蒍蔿衞讏躗闈韋韙韡餧餵骫"),
++    ("ㄨㄟˇ", "委伟偉尾伪偽纬緯苇葦亹娓廆洧炜猥玮痿艉萎诿隗韪鲔硊薳僞暐煒瑋痏蒍蔿韙韡骫"),
++    ("ㄨㄟˉ", "微危威偎巍溦煨萎葳薇逶隈鳂揻椳"),
++    ("ㄨㄟˊ", "围圍维維唯惟违違桅圩嵬帏帷沩洈涠潍闱韦峗琟幃湋溈潙潿磑闈韋"),
++    ("ㄨㄟˋ", "为為位卫衛未味谓謂喂胃慰畏猬蝟尉渭硙碨蔚霨魏鳚煟螱爲罻衞讏躗餧餵"),
++    ("ㄨㄢ", "完万萬晚碗玩弯彎挽顽頑湾灣惋丸豌剜塆婉宛椀烷琬畹皖纨绾脘腕菀蜿婠芄刓壪帵忨抏汍澫盌翫輓"),
++    ("ㄨㄢˇ", "晚碗挽惋婉宛椀琬畹皖绾脘菀盌輓"),
++    ("ㄨㄢˉ", "弯彎湾灣豌剜塆蜿婠壪帵"),
++    ("ㄨㄢˊ", "完玩顽頑丸烷纨芄刓抏汍翫"),
++    ("ㄨㄢˋ", "万萬腕忨澫"),
++    ("ㄨㄣ", "问問文温溫稳穩闻聞纹紋蚊吻刎榅汶炆璺瘟紊蕰辒阌雯鳁玟芠抆揾脗蟁"),
++    ("ㄨㄣˇ", "稳穩吻刎紊抆脗"),
++    ("ㄨㄣˉ", "温溫榅瘟蕰辒鳁"),
++    ("ㄨㄣˊ", "文闻聞纹紋蚊炆阌雯玟芠蟁"),
++    ("ㄨㄣˋ", "问問汶璺揾"),
++    ("ㄨㄤ", "望往忘王网網亡妄旺枉汪尢惘罔辋魍尪亾蝄"),
++    ("ㄨㄤˇ", "往网網枉惘罔辋魍蝄"),
++    ("ㄨㄤˉ", "汪尢尪"),
++    ("ㄨㄤˊ", "王亡亾"),
++    ("ㄨㄤˋ", "望忘妄旺"),
++    ("ㄨㄥ", "嗡翁滃瓮蓊蕹鹟塕甕罋齆"),
++    ("ㄨㄥˇ", "蓊塕"),
++    ("ㄨㄥˉ", "嗡翁滃鹟"),
++    ("ㄨㄥˋ", "瓮蕹甕罋齆"),
++    ("ㄩ", "于与與育雨鱼魚余语遇語预預宇愈域玉狱獄愉欲御渔漁予豫誉譽屿嶼裕羽娱竽娛郁寓舆輿愚伛俞俣喻圄圉堉妤妪峪嵎嵛庾彧揄敔於昱棫榆欤毓浴淤淯渝滪潏煜燏燠狳玙瑀瑜畬瘀瘐盂矞禹禺窬窳纡聿腴臾舁艅芋萸蓣薁虞蜮蝓褕觎谀谕迂逾遹邘鄅钰阈隅雩饫驭髃鬻鹆鹬龉悆伃偊傴嫗庽慾旟歈歟璵瘉癒禦籲罭貐踰餘馀鬱魊"),
++    ("ㄩˇ", "与與雨语語宇予屿嶼羽伛俣圄圉庾敔瑀瘐禹窳鄅龉偊傴貐"),
++    ("ㄩˉ", "淤瘀纡迂"),
++    ("ㄩˊ", "于鱼魚余愉渔漁娱竽娛舆輿愚俞妤嵎嵛揄於榆欤渝狳玙瑜畬盂禺窬腴臾舁艅萸虞蝓褕觎谀逾邘隅雩髃伃旟歈歟璵踰餘馀"),
++    ("ㄩˋ", "育遇预預愈域玉狱獄欲御豫誉譽裕郁寓喻堉妪峪彧昱棫毓浴淯滪潏煜燏燠矞聿芋蓣薁蜮谕遹钰阈饫驭鬻鹆鹬悆嫗庽慾瘉癒禦籲罭鬱魊"),
++    ("ㄩㄝ", "月越约約跃躍悦悅阅閱曰刖岳彟樾瀹爚玥籥粤钺龠嶽彠戉抈矱籆籰跀鸑黦"),
++    ("ㄩㄝˉ", "约約曰彟彠矱"),
++    ("ㄩㄝˋ", "月越跃躍悦悅阅閱刖岳樾瀹爚玥籥粤钺龠嶽戉抈籆籰跀鸑黦"),
++    ("ㄩㄢ", "员員原远遠院愿源元园園圆圓援猿缘緣冤怨垣垸塬媛嫄掾橼沅渊湲爰瑗眢箢羱苑蜎螈袁辕鸢鸳鼋妧寃淵猨衏願鹓黿"),
++    ("ㄩㄢˇ", "远遠"),
++    ("ㄩㄢˉ", "冤渊眢箢蜎鸢鸳寃淵鹓"),
++    ("ㄩㄢˊ", "员員原源元园園圆圓援猿缘緣垣塬嫄橼沅湲爰羱螈袁辕鼋妧猨黿"),
++    ("ㄩㄢˋ", "院愿怨垸媛掾瑗苑衏願"),
++    ("ㄩㄣ", "运運云允匀勻晕暈蕴蘊妘孕恽愠昀殒氲沄涢煴熨狁筠筼纭缊耘芸赟郓郧酝鋆陨韫韵馧澐畇蕓醖雲韞韻"),
++    ("ㄩㄣˇ", "允殒狁陨"),
++    ("ㄩㄣˉ", "晕暈氲煴赟馧"),
++    ("ㄩㄣˊ", "云匀勻妘昀沄涢筠筼纭耘芸郧鋆澐畇蕓雲"),
++    ("ㄩㄣˋ", "运運蕴蘊孕恽愠熨缊郓酝韫韵醖韞韻"),
++    ("ㄩㄥ", "用永勇涌拥擁泳庸佣俑咏喁墉壅恿慵甬痈臃蛹踊邕鄘镛雍颙饔鲬鳙埇栐澭傭嗈噰慂湧癰詠踴雝"),
++    ("ㄩㄥˇ", "永勇涌泳俑咏恿甬蛹踊鲬埇栐慂湧詠踴"),
++    ("ㄩㄥˉ", "拥擁庸佣墉壅慵痈臃邕鄘镛雍饔鳙澭傭嗈噰癰雝"),
++    ("ㄩㄥˊ", "喁颙"),
++    ("ㄩㄥˋ", "用"),
++];
++
++/// 读音对应的候选汉字；没有这个读音时为空。
++pub fn lookup(reading: &str) -> &'static str {
++    match CANDIDATES.binary_search_by_key(&reading, |&(key, _)| key) {
++        Ok(i) => CANDIDATES[i].1,
++        Err(_) => "",
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn a_reading_finds_its_characters() {
++        assert!(lookup("ㄓㄨㄥ").starts_with('中'));
++        assert!(lookup("ㄓㄨㄥˉ").starts_with('中'));
++        assert!(!lookup("ㄇㄚˋ").is_empty());
++        assert_eq!(lookup("ㄉㄉㄉ"), "");
++    }
++}
+diff --git a/tools/gen_zhuyin.py b/tools/gen_zhuyin.py
+new file mode 100755
+index 0000000..c0b65b6
+--- /dev/null
++++ b/tools/gen_zhuyin.py
+@@ -0,0 +1,261 @@
++"""Generate the zhuyin candidate table from Unicode Unihan 16.0.
++
++Usage (in WSL):
++    python3 /mnt/c/Users/snowwolf725/AppData/Local/Temp/gen_zhuyin.py \
++        > /home/snowwolf725/skyward_oneplus_waffle_builder/skyward/crates/skyward-ui/src/zhuyin_data.rs
++"""
++
++import collections
++import re
++import struct
++import sys
++import unicodedata
++
++FONT = "/home/snowwolf725/skyward_oneplus_waffle_builder/skyward/resources/fonts/MiSansVF.ttf"
++
++# The five spoken tones. A pinyin syllable without a mark is the neutral tone.
++TONE_OF_MARK = {
++    "\u0304": "ˉ",  # macron, first tone
++    "\u0301": "ˊ",  # acute, second tone
++    "\u030c": "ˇ",  # caron, third tone
++    "\u0300": "ˋ",  # grave, fourth tone
++}
++NEUTRAL = "˙"
++TONES = ["ˉ", "ˊ", "ˇ", "ˋ", "˙"]
++
++
++def font_cmap(path):
++    """Every code point the UI typeface can draw."""
++    data = open(path, "rb").read()
++    n = struct.unpack_from(">H", data, 4)[0]
++    tables = {}
++    for i in range(n):
++        tag = data[12 + 16 * i:16 + 16 * i].decode("latin1")
++        off, length = struct.unpack_from(">II", data, 12 + 16 * i + 8)
++        tables[tag] = (off, length)
++    off, _ = tables["cmap"]
++    count = struct.unpack_from(">H", data, off + 2)[0]
++    subs = []
++    for i in range(count):
++        pid, eid, at = struct.unpack_from(">HHI", data, off + 4 + 8 * i)
++        subs.append(off + at)
++
++    def covers(cp, sub):
++        fmt = struct.unpack_from(">H", data, sub)[0]
++        if fmt == 4:
++            seg_x2 = struct.unpack_from(">H", data, sub + 6)[0]
++            ends = sub + 14
++            starts = ends + seg_x2 + 2
++            deltas = starts + seg_x2
++            ranges = deltas + seg_x2
++            for k in range(seg_x2 // 2):
++                end = struct.unpack_from(">H", data, ends + 2 * k)[0]
++                if cp > end:
++                    continue
++                start = struct.unpack_from(">H", data, starts + 2 * k)[0]
++                if cp < start:
++                    break
++                ro = struct.unpack_from(">H", data, ranges + 2 * k)[0]
++                if ro == 0:
++                    return True
++                delta = struct.unpack_from(">h", data, deltas + 2 * k)[0]
++                return (cp + delta) & 0xFFFF != 0 or data[ranges + 2 * k + ro + 2 * (cp - start)] != 0
++        if fmt == 12:
++            groups = struct.unpack_from(">I", data, sub + 12)[0]
++            for k in range(groups):
++                start, end, _ = struct.unpack_from(">III", data, sub + 16 + 12 * k)
++                if start <= cp <= end:
++                    return True
++                if cp < start:
++                    break
++        return False
++
++    return {cp for cp in range(0x4E00, 0xA000) if any(covers(cp, sub) for sub in subs)}
++
++
++DRAWABLE = font_cmap(FONT)
++
++INITIALS = [
++    ("zh", "ㄓ"), ("ch", "ㄔ"), ("sh", "ㄕ"),
++    ("b", "ㄅ"), ("p", "ㄆ"), ("m", "ㄇ"), ("f", "ㄈ"),
++    ("d", "ㄉ"), ("t", "ㄊ"), ("n", "ㄋ"), ("l", "ㄌ"),
++    ("g", "ㄍ"), ("k", "ㄎ"), ("h", "ㄏ"),
++    ("j", "ㄐ"), ("q", "ㄑ"), ("x", "ㄒ"),
++    ("r", "ㄖ"), ("z", "ㄗ"), ("c", "ㄘ"), ("s", "ㄙ"),
++]
++
++FINALS = [
++    ("uang", "ㄨㄤ"), ("iang", "ㄧㄤ"), ("iong", "ㄩㄥ"), ("ueng", "ㄨㄥ"),
++    ("uan", "ㄨㄢ"), ("ian", "ㄧㄢ"), ("iao", "ㄧㄠ"), ("uai", "ㄨㄞ"),
++    ("ang", "ㄤ"), ("eng", "ㄥ"), ("ing", "ㄧㄥ"),
++    ("van", "ㄩㄢ"), ("vn", "ㄩㄣ"), ("ve", "ㄩㄝ"),
++    ("iou", "ㄧㄡ"), ("uei", "ㄨㄟ"), ("uen", "ㄨㄣ"),
++    ("ai", "ㄞ"), ("ei", "ㄟ"), ("ao", "ㄠ"), ("ou", "ㄡ"),
++    ("an", "ㄢ"), ("en", "ㄣ"), ("er", "ㄦ"),
++    ("ia", "ㄧㄚ"), ("ie", "ㄧㄝ"), ("iu", "ㄧㄡ"), ("in", "ㄧㄣ"),
++    ("ua", "ㄨㄚ"), ("uo", "ㄨㄛ"), ("ui", "ㄨㄟ"), ("un", "ㄨㄣ"),
++    ("ong", "ㄨㄥ"), ("io", "ㄧㄛ"),
++    ("a", "ㄚ"), ("o", "ㄛ"), ("e", "ㄜ"), ("v", "ㄩ"), ("i", "ㄧ"), ("u", "ㄨ"),
++]
++
++
++def plain_and_tone(s):
++    """Strip pinyin diacritics, returning the plain syllable and its tone."""
++    s = unicodedata.normalize("NFD", s)
++    out = []
++    tone = NEUTRAL
++    for c in s:
++        if c in TONE_OF_MARK:
++            tone = TONE_OF_MARK[c]
++        elif c == "\u0308":  # diaeresis: ü -> v
++            if out and out[-1] == "u":
++                out[-1] = "v"
++            else:
++                out.append("v")
++        elif unicodedata.category(c) == "Mn":
++            pass
++        else:
++            out.append(c)
++    return "".join(out).lower(), tone
++
++
++def to_zhuyin(pinyin):
++    p, _ = plain_and_tone(pinyin)
++    if p.startswith("y"):
++        r = p[1:]
++        if r.startswith("u") and (len(r) == 1 or r[1] in "aen"):
++            p = "v" + r[1:]
++        elif r.startswith("i"):
++            p = r
++        else:
++            p = "i" + r
++    elif p.startswith("w"):
++        r = p[1:]
++        p = r if r.startswith("u") else "u" + r
++    ini = ""
++    final = p
++    for k, _ in INITIALS:
++        if p.startswith(k):
++            ini, final = k, p[len(k):]
++            break
++    zh = dict(INITIALS).get(ini, "")
++    if ini in ("j", "q", "x") and final.startswith("u"):
++        final = "v" + final[1:]
++    if ini in ("zh", "ch", "sh", "r", "z", "c", "s") and final == "i":
++        final = ""
++    for k, v in FINALS:
++        if final == k:
++            zh += v
++            final = ""
++            break
++    return (zh, None) if not final else (None, final)
++
++
++TESTS = {
++    "ma": "ㄇㄚ", "bian": "ㄅㄧㄢ", "zhong": "ㄓㄨㄥ", "xian": "ㄒㄧㄢ",
++    "lü": "ㄌㄩ", "juan": "ㄐㄩㄢ", "yuan": "ㄩㄢ", "yong": "ㄩㄥ",
++    "weng": "ㄨㄥ", "er": "ㄦ", "zhi": "ㄓ", "shi": "ㄕ", "ri": "ㄖ",
++    "ju": "ㄐㄩ", "qu": "ㄑㄩ", "xu": "ㄒㄩ", "nü": "ㄋㄩ",
++    "you": "ㄧㄡ", "wei": "ㄨㄟ", "yun": "ㄩㄣ", "yi": "ㄧ",
++    "wu": "ㄨ", "yin": "ㄧㄣ", "ying": "ㄧㄥ", "yo": "ㄧㄛ",
++}
++for pinyin, expected in TESTS.items():
++    got, rest = to_zhuyin(pinyin)
++    assert got == expected, (pinyin, got, expected, rest)
++for pinyin, tone in [("mā", "ˉ"), ("má", "ˊ"), ("mǎ", "ˇ"), ("mà", "ˋ"), ("ma", "˙"), ("lǜ", "ˋ")]:
++    assert plain_and_tone(pinyin)[1] == tone, (pinyin, plain_and_tone(pinyin))
++
++readings = {}
++freq = {}
++tghz = set()
++xhc = set()
++for line in open("/tmp/unihan/Unihan_Readings.txt", encoding="utf-8"):
++    if line.startswith("#") or "\t" not in line:
++        continue
++    p = line.rstrip("\n").split("\t")
++    if len(p) < 3:
++        continue
++    if p[1] == "kMandarin":
++        readings[p[0]] = p[2].split()
++    elif p[1] == "kHanyuPinlu":
++        vals = [int(x) for x in re.findall(r"\(([0-9]+)\)", p[2])]
++        freq[p[0]] = max(vals) if vals else 0
++    elif p[1] == "kTGHZ2013":
++        tghz.add(p[0])
++    elif p[1] == "kXHC1983":
++        xhc.add(p[0])
++
++unknown = collections.Counter()
++plain_groups = collections.defaultdict(list)
++toned_groups = collections.defaultdict(list)
++for cp, rs in readings.items():
++    if not (cp in freq or cp in tghz or cp in xhc):
++        continue
++    if int(cp[2:], 16) not in DRAWABLE:
++        continue
++    ch = chr(int(cp[2:], 16))
++    rank = (freq.get(cp, 0), cp in tghz, cp in xhc, -int(cp[2:], 16))
++    for reading in rs:
++        z, rest = to_zhuyin(reading)
++        if z is None:
++            unknown[rest] += 1
++            continue
++        _, tone = plain_and_tone(reading)
++        plain_groups[z].append((rank, ch))
++        toned_groups[z + tone].append((rank, ch))
++
++all_groups = dict(plain_groups)
++all_groups.update(toned_groups)
++print("plain", len(plain_groups), "toned", len(toned_groups), "chars", sum(len(v) for v in plain_groups.values()), file=sys.stderr)
++if unknown:
++    print("UNKNOWN", unknown.most_common(20), file=sys.stderr)
++
++q = chr(34)
++out = [
++    "//! 注音输入法的单字候选表，由 Unicode Unihan 16.0 生成。",
++    "//! 数据来源：kMandarin（读音与声调）、kHanyuPinlu（字频）、kTGHZ2013、kXHC1983。",
++    "//! Unicode, Inc. Unihan Database，遵守 Unicode Terms of Use。",
++    "//! 生成脚本：tools/gen_zhuyin.py。候选按字频降序排列；声调符号附在读音末尾。",
++    "",
++    "/// 键盘四排的注音符号，比照 Gboard 的排列。",
++    "pub const ROWS: [&str; 4] = [",
++    "    " + q + "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏ" + q + ",",
++    "    " + q + "ㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ" + q + ",",
++    "    " + q + "ㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣ" + q + ",",
++    "    " + q + "ㄤㄥㄦㄧㄨㄩ" + q + ",",
++    "];",
++    "",
++    "/// 五个声调键；阴平ˉ、阳平ˊ、上声ˇ、去声ˋ、轻声˙。",
++    "pub const TONES: &str = " + q + "ˉˊˇˋ˙" + q + ";",
++    "",
++    "/// 每个读音对应的候选汉字；带声调的键是精确查表，不带声调的是不分调的汇总。",
++    "/// 键已排序，可二分查找。",
++    "pub const CANDIDATES: &[(&str, &str)] = &[",
++]
++for z in sorted(all_groups):
++    chars = "".join(c for _, c in sorted(all_groups[z], reverse=True))
++    out.append("    (" + q + z + q + ", " + q + chars + q + "),")
++out += [
++    "];",
++    "",
++    "/// 读音对应的候选汉字；没有这个读音时为空。",
++    "pub fn lookup(reading: &str) -> &'static str {",
++    "    match CANDIDATES.binary_search_by_key(&reading, |&(key, _)| key) {",
++    "        Ok(i) => CANDIDATES[i].1,",
++    "        Err(_) => \"\",",
++    "    }",
++    "}",
++    "",
++    "#[cfg(test)]",
++    "mod tests {",
++    "    use super::*;",
++    "    #[test]",
++    "    fn a_reading_finds_its_characters() {",
++    "        assert!(lookup(" + q + "ㄓㄨㄥ" + q + ").starts_with('中'));",
++    "        assert!(lookup(" + q + "ㄓㄨㄥˉ" + q + ").starts_with('中'));",
++    "        assert!(!lookup(" + q + "ㄇㄚˋ" + q + ").is_empty());",
++    "        assert_eq!(lookup(" + q + "ㄉㄉㄉ" + q + "), \"\");",
++    "    }",
++    "}",
++]
++sys.stdout.write("\n".join(out) + "\n")

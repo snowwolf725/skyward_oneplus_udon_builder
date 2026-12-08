@@ -1,0 +1,893 @@
+diff --git a/crates/skyward-binder/src/parcel.rs b/crates/skyward-binder/src/parcel.rs
+index 0e6e510..8d0161b 100644
+--- a/crates/skyward-binder/src/parcel.rs
++++ b/crates/skyward-binder/src/parcel.rs
+@@ -3,7 +3,7 @@ use anyhow::{bail, Context, Result};
+ /// The mark libbinder writes into every call header. Both ends have to agree
+ /// on it: it tells apart the copies of libbinder a phone carries, and the one
+ /// the recovery's own programs are built from is the recovery copy.
+-const HEADER: i32 = i32::from_be_bytes(*b"RECO");
++const HEADER: i32 = i32::from_be_bytes(*b"SYST");
+ 
+ /// Strict mode gathers violations rather than acting on them; a caller with
+ /// no policy of its own still sets that bit.
+diff --git a/crates/skyward-bootimg/src/ramdisk.rs b/crates/skyward-bootimg/src/ramdisk.rs
+index a266fa3..1f44f5f 100644
+--- a/crates/skyward-bootimg/src/ramdisk.rs
++++ b/crates/skyward-bootimg/src/ramdisk.rs
+@@ -52,8 +52,7 @@ impl Ramdisk {
+     /// Unpack an LZ4 (legacy framing) compressed newc archive, as Android
+     /// boot images carry.
+     pub fn decode(compressed: &[u8]) -> Result<Self> {
+-        let mut cpio = Vec::new();
+-        lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
++        let cpio = decode_lz4(compressed).context("lz4 decode")?;
+         let mut entries = Vec::new();
+         let mut rest = Cursor::new(cpio.as_slice());
+         loop {
+@@ -258,6 +257,45 @@ const LZ4_LEGACY_MAGIC: u32 = 0x184C_2102;
+ /// more of one.
+ const LZ4_LEGACY_BLOCK: usize = 8 << 20;
+ 
++/// Decode an LZ4 stream, handling legacy framing directly so incompressible
++/// 8 MiB blocks (whose compressed length exceeds 8 MiB) do not trip frame
++/// decoders that cap compressed block sizes at 8 MiB.
++fn decode_lz4(compressed: &[u8]) -> Result<Vec<u8>> {
++    let magic = LZ4_LEGACY_MAGIC.to_le_bytes();
++    let Some(mut rest) = compressed.strip_prefix(&magic) else {
++        let mut out = Vec::new();
++        lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut out)?;
++        return Ok(out);
++    };
++    let mut out = Vec::new();
++    while !rest.is_empty() {
++        if rest.len() < 4 {
++            bail!("truncated lz4 legacy block length");
++        }
++        let (len_bytes, after_len) = rest.split_at(4);
++        let len = u32::from_le_bytes(len_bytes.try_into().expect("4 bytes"));
++        if len == LZ4_LEGACY_MAGIC {
++            rest = after_len;
++            continue;
++        }
++        if len == 0 {
++            if after_len.iter().all(|&b| b == 0) {
++                break;
++            }
++            bail!("unexpected zero-length lz4 legacy block");
++        }
++        let block_len = len as usize;
++        if after_len.len() < block_len {
++            bail!("truncated lz4 legacy block");
++        }
++        let (block, next) = after_len.split_at(block_len);
++        let unpacked = lz4_flex::block::decompress(block, LZ4_LEGACY_BLOCK)?;
++        out.extend_from_slice(&unpacked);
++        rest = next;
++    }
++    Ok(out)
++}
++
+ /// `input` compressed in LZ4's legacy framing, the one the kernel's initramfs
+ /// unpacker reads: the magic number, then each 8 MiB of `input` as one LZ4
+ /// block with its compressed length before it. The kernel reads the ramdisks
+diff --git a/crates/skyward-config/src/lib.rs b/crates/skyward-config/src/lib.rs
+index 33aaebd..d91654f 100644
+--- a/crates/skyward-config/src/lib.rs
++++ b/crates/skyward-config/src/lib.rs
+@@ -434,6 +434,13 @@ pub struct Service {
+     /// names it: it keeps these alone, through its change of user.
+     #[serde(default)]
+     pub capabilities: Vec<String>,
++    /// What init sets in the program's environment, as its `setenv` line
++    /// does, each a name and the value it is given. A recovery runs none of
++    /// init's scripts, so a program that needs a variable of its own, such
++    /// as the folders the DSP daemon looks for its modules in, gets it
++    /// from here.
++    #[serde(default)]
++    pub environment: HashMap<String, String>,
+ }
+ 
+ /// The kernel's capabilities, by the names init's capabilities lines give
+diff --git a/crates/skyward-info/src/lib.rs b/crates/skyward-info/src/lib.rs
+index d0452a9..777429f 100644
+--- a/crates/skyward-info/src/lib.rs
++++ b/crates/skyward-info/src/lib.rs
+@@ -311,12 +311,25 @@ fn read(path: impl AsRef<Path>) -> Result<String> {
+     Ok(fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?.trim().to_string())
+ }
+ 
+-/// `None` when the file does not exist; any other failure is an error.
++/// Whether an error says the driver has no such property at all, as opposed to
++/// the read failing for a reason the caller should hear about.
++///
++/// `ENODEV` is the one that matters here: on a phone without the wireless
++/// charging part, OnePlus's charger still lists `power_supply/wireless` and
++/// answers every property with it, the kernel logging `wls_psy_get_prop:
++/// wireless mod not found`. That is the same "nothing to say" as a file the
++/// driver never made, and the battery reading below asks again next time.
++fn is_absent(e: &std::io::Error) -> bool {
++    e.raw_os_error() == Some(19)
++}
++
++/// `None` when the file is not there to be read, or the driver behind it
++/// disowns the property; any other failure is an error.
+ fn read_opt(path: impl AsRef<Path>) -> Result<Option<String>> {
+     let p = path.as_ref();
+     match fs::read_to_string(p) {
+         Ok(s) => Ok(Some(s.trim().to_string())),
+-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
++        Err(e) if e.kind() == ErrorKind::NotFound || is_absent(&e) => Ok(None),
+         Err(e) => Err(e).with_context(|| format!("read {}", p.display())),
+     }
+ }
+@@ -470,7 +483,11 @@ fn online(dir: &Path) -> Result<bool> {
+ fn said_online(read: std::io::Result<String>) -> std::io::Result<bool> {
+     match read {
+         Ok(s) => Ok(s.trim() == "1"),
+-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::WouldBlock) => Ok(false),
++        Err(e)
++            if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::WouldBlock) || is_absent(&e) =>
++        {
++            Ok(false)
++        }
+         Err(e) => Err(e),
+     }
+ }
+diff --git a/crates/skyward-pack/src/main.rs b/crates/skyward-pack/src/main.rs
+index 4183350..8fbe9a0 100644
+--- a/crates/skyward-pack/src/main.rs
++++ b/crates/skyward-pack/src/main.rs
+@@ -154,6 +154,41 @@ fn main() -> Result<()> {
+                     init.data.splice(at..at, b"\n    disabled".iter().copied());
+                     println!("init.rc: phoenix_recovery no longer starts with the default class");
+                 }
++                // The vendor scripts start the hardware service directory in
++                // their `on fs` block, before the system partition is mounted,
++                // so the one they start is the recovery's own: built against
++                // the recovery's manifest, it never declares the phone's NFC
++                // service and turns every registration of it away, which the
++                // recovery answers by restarting that service forever. Skyward
++                // starts the installed system's own once the system partition
++                // is mounted, and that one reads the vendor manifest; take the
++                // name away from the recovery's, so init cannot start it first.
++                let hardware = b"service hwservicemanager /system/bin/hwservicemanager";
++                if let Some(at) = init.data.windows(hardware.len()).position(|w| w == hardware) {
++                    let named = b"service hwservicemanager";
++                    let renamed = b"service hwservicemanager.recovery";
++                    init.data.splice(at..at + named.len(), renamed.iter().copied());
++                    // A service line without a `class` line is of init's own
++                    // `default` class, so `class_start default` starts it
++                    // whatever its name says: mark it disabled as well, once
++                    // the line the program is named on has ended.
++                    let end = at + hardware.len() - named.len() + renamed.len();
++                    init.data.splice(end..end, b"\n    disabled".iter().copied());
++                    println!("init.rc: the hardware service directory is left to the installed system's own");
++                }
++                // init starts logd only when adb does, at twelve seconds,
++                // after the programs whose ALOG output it keeps have begun;
++                // a recovery logs from its first line. Start it as init runs,
++                // once the socket folder and the kernel's log are both there,
++                // at the end of the block that mounts them.
++                let anchor = b"    chmod 0666 /dev/binderfs/vndbinder\n";
++                if let Some(at) = init.data.windows(anchor.len()).position(|w| w == anchor) {
++                    let at = at + anchor.len();
++                    if !init.data[at..].starts_with(b"    start logd\n") {
++                        init.data.splice(at..at, b"\n    start logd\n".iter().copied());
++                    }
++                    println!("init.rc: logd starts with init, before the programs that log");
++                }
+             }
+             let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
+             skyward_config::DeviceConfig::load(&config)?;
+diff --git a/crates/skyward-programs/src/naming.rs b/crates/skyward-programs/src/naming.rs
+index 30542fc..b8189b1 100644
+--- a/crates/skyward-programs/src/naming.rs
++++ b/crates/skyward-programs/src/naming.rs
+@@ -116,6 +116,7 @@ fn run(phone: &Phone, command: &[String]) -> Result<Started> {
+         user: as_whom.get(1).cloned(),
+         groups: as_whom.iter().skip(2).cloned().collect(),
+         capabilities: Vec::new(),
++        environment: Default::default(),
+     };
+     Ok(Started::from(service))
+ }
+@@ -157,6 +158,7 @@ mod tests {
+             user: user.map(str::to_string),
+             groups: words(groups),
+             capabilities: Vec::new(),
++            environment: Default::default(),
+         })))
+     }
+ 
+diff --git a/crates/skyward-programs/src/phone.rs b/crates/skyward-programs/src/phone.rs
+index 6daf1d3..6db9978 100644
+--- a/crates/skyward-programs/src/phone.rs
++++ b/crates/skyward-programs/src/phone.rs
+@@ -298,9 +298,24 @@ impl Phone {
+         let mut waiting: VecDeque<String> = VecDeque::new();
+         waiting.extend(self.expand(HARDWARE_SCRIPT));
+         for partition in &self.partitions {
++            // The installed system is read only for the one script below.
++            // Taking its whole init folder would also pick up the legacy
++            // daemons Android starts on a running phone, which a recovery
++            // could mistake for the HALs the phone's keys need.
++            if partition.name == SYSTEM {
++                continue;
++            }
+             let folder = format!("/{}/{SCRIPTS}", partition.name);
+             waiting.extend(self.scripts_in(&folder)?);
+         }
++        // Where the directory for the older-kind services lives on the
++        // installed system rather than on vendor, no script of the other
++        // partitions imports it. A recovery has to take that one script
++        // from the system, whose own /system it does not read.
++        let directory = "/system/etc/init/hwservicemanager.rc";
++        if self.locate(directory).is_some_and(|file| file.is_file()) {
++            waiting.push_back(directory.to_string());
++        }
+         let mut read = HashSet::new();
+         while let Some(path) = waiting.pop_front() {
+             if !read.insert(path.clone()) {
+diff --git a/crates/skyward-programs/src/secure.rs b/crates/skyward-programs/src/secure.rs
+index ef5916c..658e15e 100644
+--- a/crates/skyward-programs/src/secure.rs
++++ b/crates/skyward-programs/src/secure.rs
+@@ -84,7 +84,7 @@ const WEAVERS: [(&str, Through, Option<Driver>); 5] = [
+ /// and the ones the secure world's apps are opened through.
+ const LISTENERS: &str = "qseecomd";
+ const LISTENERS_READY: &str = "vendor.sys.listeners.registered";
+-const OPENERS: [&str; 2] = ["ssgtzd", "hlosminkdaemon"];
++const OPENERS: [&str; 5] = ["ssgtzd", "hlosminkdaemon", "vendor.qti.hardware.qseecom@1.0-service", "vendor.qti.hardware.qteeconnector@1.0-service", "android.hardware.keymaster@4.1-service-qti"];
+ 
+ /// The directory for hardware services of the older kind, by the name init
+ /// knows it under, and the property it sets once it takes calls.
+@@ -99,8 +99,8 @@ const HARDWARE_DIRECTORY_READY: &str = "hwservicemanager.ready";
+ /// libraries, where Android has a program on either partition look too.
+ /// The directory for hardware services is the installed system's own
+ /// program and runs on its libraries alone.
+-const VENDOR_LIBRARIES: [&str; 3] = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw"];
+-const ODM_LIBRARIES: [&str; 4] = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64"];
++const VENDOR_LIBRARIES: [&str; 3] = ["/vendor/lib64", "/vendor/lib64/hw", "/system/lib64"];
++const ODM_LIBRARIES: [&str; 4] = ["/odm/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64"];
+ const SYSTEM_LIBRARIES: [&str; 3] = ["/mnt/system/system/lib64/bootstrap", "/mnt/system/system/lib64", "/mnt/system_ext/lib64"];
+ 
+ /// The installed system's folders, where a program on the vendor or the
+@@ -123,7 +123,17 @@ pub(crate) fn libraries_of(path: &str, bundle: Option<&Path>) -> Vec<String> {
+         _ => (&SYSTEM_LIBRARIES, &[]),
+     };
+     let bundle = bundle.map(|dir| dir.to_string_lossy().into_owned());
+-    own.iter().map(|l| l.to_string()).chain(bundle).chain(shared.iter().map(|l| l.to_string())).collect()
++    // The phone's own vendor/odm libraries come first. The installed
++    // system's folders carry a different build of the keymaster transport
++    // and message libraries (android.hardware.keymaster@4.1.so,
++    // libkeymaster_messages.so, ...); a key service loading those cannot
++    // agree with the secure world's key app, and its listener callback
++    // comes back empty. The installed system's folders follow for the
++    // platform AIDL libraries they alone carry, and the recovery's own
++    // /system/lib64 is only a last resort, after both.
++    let partition = own.iter().filter(|dir| !dir.starts_with("/system"));
++    let recovery = own.iter().filter(|dir| dir.starts_with("/system"));
++    partition.chain(shared.iter()).chain(recovery).map(|l| l.to_string()).chain(bundle).collect()
+ }
+ 
+ /// A program to start, with what init gives it that a recovery has to
+@@ -142,7 +152,9 @@ pub struct Started {
+ impl From<Service> for Started {
+     /// A program init gives nothing besides what `service` says.
+     fn from(service: Service) -> Started {
+-        Started { service, sockets: Vec::new(), environment: Vec::new(), anew: false }
++        let mut environment: Vec<(String, String)> = service.environment.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
++        environment.sort();
++        Started { service, sockets: Vec::new(), environment, anew: false }
+     }
+ }
+ 
+@@ -177,6 +189,14 @@ enum Ready {
+ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
+     let mut out = Vec::new();
+     let start = |out: &mut Vec<Step>, started: Started| out.push(Step::Start(Box::new(started)));
++    // The directory for services of the older kind has to take calls before
++    // the secure world's openers register: on this phone the QTEE connector
++    // answers the key TA's callbacks, and the key service waits on those as
++    // it opens the TA, well before the credential and boot services need the
++    // directory.
++    if let Some(directory) = phone.programs.iter().find(|p| p.name == HARDWARE_DIRECTORY && phone.carries(p)) {
++        start(&mut out, started(phone, directory, Ready::Property(HARDWARE_DIRECTORY_READY), Vec::new()));
++    }
+     if let Some(listeners) = named(phone, LISTENERS)? {
+         start(&mut out, started(phone, listeners, Ready::Property(LISTENERS_READY), Vec::new()));
+     }
+@@ -193,14 +213,6 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
+ 
+     let (credentials, credentials_kind) = offered(phone, CREDENTIALS).context("the phone describes no credential service")?;
+     let (boot, boot_kind) = offered(phone, BOOT).context("the phone describes no boot control")?;
+-    if credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl {
+-        let directory = phone
+-            .programs
+-            .iter()
+-            .find(|p| p.name == HARDWARE_DIRECTORY && phone.carries(p))
+-            .context("the phone has hardware services of the older kind, and no directory for them among the programs its scripts name")?;
+-        start(&mut out, started(phone, directory, Ready::Property(HARDWARE_DIRECTORY_READY), Vec::new()));
+-    }
+     let ready = |name: String, kind: Kind| match kind {
+         Kind::Aidl => Ready::Service(name),
+         Kind::Hidl => Ready::HardwareService(name),
+@@ -425,6 +437,7 @@ fn started(phone: &Phone, program: &Program, ready: Ready, registers: Vec<String
+         user: program.user.clone(),
+         groups: program.groups.clone(),
+         capabilities: program.capabilities.clone().unwrap_or_default(),
++        environment: Default::default(),
+     };
+     Started { service, sockets: program.sockets.clone(), environment: program.environment.clone(), anew: false }
+ }
+diff --git a/crates/skyward-sys/src/ueventd.rs b/crates/skyward-sys/src/ueventd.rs
+index c2e51de..3cf8f4f 100644
+--- a/crates/skyward-sys/src/ueventd.rs
++++ b/crates/skyward-sys/src/ueventd.rs
+@@ -9,8 +9,9 @@ pub const GROUP_FILES: [&str; 2] = ["/vendor/etc/group", "/odm/etc/group"];
+ /// The accounts Android fixes once and for all. The rules, and the init
+ /// scripts of the phone's own programs, name them rather than their
+ /// numbers, and a recovery has no list of its own to look them up in.
+-const ACCOUNTS: [(&str, u32); 33] = [
++const ACCOUNTS: [(&str, u32); 34] = [
+     ("root", 0),
++    ("inet", 3003),
+     ("system", 1000),
+     ("radio", 1001),
+     ("bluetooth", 1002),
+diff --git a/crates/skyward/src/keys.rs b/crates/skyward/src/keys.rs
+index 8cd0425..8861e1a 100644
+--- a/crates/skyward/src/keys.rs
++++ b/crates/skyward/src/keys.rs
+@@ -53,10 +53,17 @@ fn read(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Phone> {
+     let properties = skyward_info::installed_props(slot)?;
+     let mounted = skyward_vab::mounted_partitions(slot)?;
+     let mut partitions = Vec::new();
+-    for name in PARTITIONS {
++    for name in PARTITIONS.iter().copied().chain(std::iter::once("system")) {
+         let named = format!("{name}{}", slot.suffix());
+         let partition = mounted.iter().find(|m| m.partition == named).with_context(|| format!("{named} is not mounted"))?;
+-        partitions.push(Partition::mounted(name, &partition.mount_point));
++        // This phone keeps hwservicemanager's script and program on the
++        // installed system partition, under a `system` folder below the
++        // mount a recovery gives it. /system here is the recovery's own,
++        // so read the phone's system from its real mount instead: without
++        // the older-kind directory, inits that describe boot control as
++        // HIDL leave the keys' steps unable to be worked out at all.
++        let at = if name == "system" { partition.mount_point.join("system") } else { partition.mount_point.clone() };
++        partitions.push(Partition::mounted(name, at));
+     }
+     Phone::read(partitions, properties, libraries)
+ }
+@@ -70,8 +77,15 @@ fn name(does: &[Does]) -> Result<()> {
+     for one in does {
+         match one {
+             Does::Run(program) => {
+-                let status = crate::services::once(program)?;
+-                skyward_sys::kmsg(&format!("ran {} {}, which ended: {status}", program.service.path, program.service.args.join(" ")))?;
++                // Init goes on however one of these ends, and so does the
++                // recovery: a program naming a build may poke hardware a
++                // recovery does not bring up, and its failure says nothing
++                // about the keys that follow it.
++                let said = match crate::services::once(program) {
++                    Ok(status) => format!("ended: {status}"),
++                    Err(e) => format!("failed: {e:#}"),
++                };
++                skyward_sys::kmsg(&format!("ran {} {}, which {said}", program.service.path, program.service.args.join(" ")))?;
+             }
+             Does::Set { name, value } => match phone::expand(value, skyward_sys::prop) {
+                 Some(value) => {
+diff --git a/crates/skyward/src/secure.rs b/crates/skyward/src/secure.rs
+index deefa91..7b9851e 100644
+--- a/crates/skyward/src/secure.rs
++++ b/crates/skyward/src/secure.rs
+@@ -35,6 +35,17 @@ const PHONE_DESCRIPTION: &str = "phone.xml";
+ const DIRECTORY_SERVICE: &str = "servicemanager";
+ const DIRECTORY_PROGRAM: &str = "/system/bin/servicemanager";
+ 
++/// The service directory the installed system carries. It is built against
++/// the same libbinder as the phone's own key programs; the one a recovery
++/// ships is older, and takes their registration call apart wrongly, turning
++/// every service of the newer kind away with no word anywhere.
++const INSTALLED_DIRECTORY: &str = "/mnt/system/system/bin/servicemanager";
++const INSTALLED_LIBS: &str = "/mnt/system/system/lib64";
++
++/// Where the recovery's own directory is kept once the wrapper stands in
++/// its place, for anyone who has to see the difference.
++const KEPT_DIRECTORY: &str = "/system/bin/servicemanager.recovery";
++
+ /// Where init says which process each of its services runs as, one
+ /// property per service, the service's name following this.
+ const SERVICE_PIDS: &str = "init.svc_debug_pid.";
+@@ -57,6 +68,116 @@ const BUNDLE_LOADER: &str = "bin/linker64";
+ const SERVICE_LABELS: &str = "/mnt/system/system/etc/selinux/plat_hwservice_contexts";
+ const RECOVERY_LABELS: &str = "/system/etc/selinux";
+ 
++/// The labels the newer (AIDL) service directory reads when it decides
++/// what may register with it. A recovery carries the labels for the older
++/// kind on some phones but not these, so a service of the newer kind is
++/// turned away even where the phone describes it.
++const SERVICE_CONTEXTS: [&str; 2] = [
++    "/mnt/system/system/etc/selinux/plat_service_contexts",
++    "/mnt/system/system/etc/selinux/plat_keystore2_key_contexts",
++];
++
++/// What the phone's key programs expect of a running Android: the recovery's
++/// own service directory never says it is ready, clients built against a
++/// newer libbinder wait on that before they will register, and this phone's
++/// gatekeeper has to be told not to reach for its SPU.
++const DIRECTORY_READY: &str = "servicemanager.ready";
++const GATEKEEPER_NO_SPU: &str = "vendor.gatekeeper.disable_spu";
++const CRYPTO_READY: &str = "crypto.ready";
++
++/// Give the newer service directory the labels and the properties it needs
++/// before any of the phone's key programs register with it. A label the
++/// installed system does not carry is left out; a property already set is
++/// left as it is.
++pub fn prepare_service_directory() -> Result<bool> {
++    let mut changed = false;
++    // Before anything registers: the directory the phone's keys can talk to.
++    changed |= use_installed_directory()?;
++    let into = Path::new(RECOVERY_LABELS);
++    fs::create_dir_all(into).with_context(|| format!("make {}", into.display()))?;
++    fs::set_permissions(into, std::os::unix::fs::PermissionsExt::from_mode(0o755))
++        .with_context(|| format!("open {} to every user", into.display()))?;
++    for from in SERVICE_CONTEXTS {
++        let from = Path::new(from);
++        if !from.is_file() {
++            skyward_sys::kmsg(&format!("the installed system carries no {}", from.display()))?;
++            continue;
++        }
++        let to = into.join(from.file_name().expect("a named file"));
++        // The recovery ships labels written for the policy it runs under, and
++        // they already name the hardware services of the newer kind. The
++        // installed system names those in its vendor partition instead, so
++        // its copy is only taken where the recovery has none of its own.
++        if to.is_file() {
++            skyward_sys::kmsg(&format!("the service directory keeps its own {}", to.display()))?;
++            continue;
++        }
++        fs::copy(from, &to).with_context(|| format!("copy {} to {}", from.display(), to.display()))?;
++        changed = true;
++        fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o644))
++            .with_context(|| format!("let every user read {}", to.display()))?;
++        skyward_sys::kmsg(&format!("the service directory is given {}", to.display()))?;
++    }
++    for (name, value) in [(DIRECTORY_READY, "true"), (GATEKEEPER_NO_SPU, "true"), (CRYPTO_READY, "1")] {
++        skyward_sys::set_prop(name, value).with_context(|| format!("set {name}"))?;
++        skyward_sys::kmsg(&format!("{name} is {value}, as the phone's keys expect"))?;
++    }
++    Ok(changed)
++}
++
++/// The service directory whose program is run: the installed system's where
++/// the phone carries one, the recovery's otherwise.
++fn directory_program() -> &'static str {
++    match Path::new(INSTALLED_DIRECTORY).is_file() {
++        true => INSTALLED_DIRECTORY,
++        false => DIRECTORY_PROGRAM,
++    }
++}
++
++/// The process serving the service directory, whichever program it is.
++fn directory_running() -> Option<u32> {
++    crate::services::running(directory_program()).or_else(|| crate::services::running(DIRECTORY_PROGRAM))
++}
++
++/// Have init run the installed system's service directory, under the path it
++/// already knows. A wrapper puts the libraries that one was built against
++/// first, which the recovery's own binary cannot be made to take; the
++/// recovery's binary is kept beside it. Give whether init has to be told to
++/// start the directory again for this to take effect.
++fn use_installed_directory() -> Result<bool> {
++    if !Path::new(INSTALLED_DIRECTORY).is_file() {
++        return Ok(false);
++    }
++    let wrapper = Path::new(DIRECTORY_PROGRAM);
++    let text = format!(
++        "#!/system/bin/sh\n\
++         # Skyward: the installed system's service directory, which the phone's own\n\
++         # key programs are built against. The recovery's own is kept beside this.\n\
++         LD_LIBRARY_PATH={INSTALLED_LIBS} exec {INSTALLED_DIRECTORY} \"$@\"\n"
++    );
++    // Written already, by this run or an earlier one of the recovery.
++    if let Ok(there) = fs::read_to_string(wrapper)
++        && there == text
++    {
++        return Ok(false);
++    }
++    if wrapper.is_file() && !Path::new(KEPT_DIRECTORY).exists() {
++        fs::copy(wrapper, KEPT_DIRECTORY).with_context(|| format!("keep the recovery's own {}", wrapper.display()))?;
++    }
++    // init runs the recovery's own directory by now, and the kernel refuses
++    // a write to a program that is being run: the wrapper is written beside
++    // it and renamed into place, which needs nothing of the running program.
++    let mut beside = wrapper.to_path_buf().into_os_string();
++    beside.push(".part");
++    let beside = PathBuf::from(beside);
++    fs::write(&beside, &text).with_context(|| format!("write {}", beside.display()))?;
++    fs::set_permissions(&beside, std::os::unix::fs::PermissionsExt::from_mode(0o755))
++        .with_context(|| format!("let every user run {}", beside.display()))?;
++    fs::rename(&beside, wrapper).with_context(|| format!("put {} in place", wrapper.display()))?;
++    skyward_sys::kmsg("the service directory is the installed system's, which the phone's keys are built against")?;
++    Ok(true)
++}
++
+ /// The driver the phone's hardware services talk over, as they expect to
+ /// find it and as a recovery has it.
+ const HARDWARE_DRIVER: &str = "/dev/hwbinder";
+@@ -203,6 +324,10 @@ fn image(file: &Path) -> Result<(u64, u64)> {
+ /// the directory reads the whole of its description directory at once, so
+ /// that one file it cannot make sense of leaves it describing nothing.
+ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
++    // The newer service directory reads its labels once, and a run of it
++    // before these were there has to start again to see them. Give them to
++    // it, and the properties its clients wait on, before it is restarted.
++    let labels_changed = prepare_service_directory()?;
+     let into = Path::new(RECOVERY_DESCRIPTIONS);
+     fs::create_dir_all(into).with_context(|| format!("make {}", into.display()))?;
+     // Both directories read these as the users their init scripts name,
+@@ -242,13 +367,13 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
+             break;
+         }
+     }
+-    if unknown || rewritten > 0 {
++    if unknown || rewritten > 0 || labels_changed {
+         // It comes back knowing nothing of what had registered with it,
+         // and nothing registers again by itself, so init starts each of
+         // those services again, as the installed system's init does
+         // whenever its directory restarts.
+         let registered = registered()?;
+-        let was = crate::services::running(DIRECTORY_PROGRAM);
++        let was = directory_running();
+         skyward_sys::set_prop("ctl.restart", DIRECTORY_SERVICE).context("have the service directory start again")?;
+         answering_again(was)?;
+         register_again(&registered)?;
+@@ -259,7 +384,7 @@ pub fn publish_descriptions(wanted: &[String]) -> Result<()> {
+ /// What has registered with the service directory, each with the init
+ /// service whose process serves it; the directory's own entry is left out.
+ fn registered() -> Result<Vec<(String, String)>> {
+-    let Some(directory) = crate::services::running(DIRECTORY_PROGRAM) else { return Ok(Vec::new()) };
++    let Some(directory) = directory_running() else { return Ok(Vec::new()) };
+     let binder = skyward_binder::driver::Binder::open()?;
+     let started = skyward_sys::props(SERVICE_PIDS);
+     let mut out = Vec::new();
+@@ -337,7 +462,7 @@ fn say_framework(dir: &Path) -> Result<usize> {
+ fn answering_again(was: Option<u32>) -> Result<()> {
+     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+     loop {
+-        let now = crate::services::running(DIRECTORY_PROGRAM);
++        let now = directory_running();
+         // Looking the directory up in itself answers nothing, and that it
+         // answers at all is the whole question.
+         if now.is_some() && now != was && crate::services::reachable() {
+diff --git a/crates/skyward/src/services.rs b/crates/skyward/src/services.rs
+index addcc9b..40190cd 100644
+--- a/crates/skyward/src/services.rs
++++ b/crates/skyward/src/services.rs
+@@ -19,6 +19,34 @@ use std::process::{Command, ExitStatus, Stdio};
+ use std::thread;
+ use std::time::{Duration, Instant};
+ 
++/// A shared library that redirects liblog's output into the kernel log. It is
++/// only for a recovery with no logd of its own: this image carries the stock
++/// recovery's AOSP logd, which keeps every ALOG line in its own buffers where
++/// `logcat` reads them, so the shim is left out while that one is up. A stock
++/// ramdisk that left logd out still gets it, or the ALOG output of the key
++/// programs would be lost entirely.
++const LOG_SHIM: &[u8] = include_bytes!("logshim.so");
++
++/// Where init makes the socket a program writes its ALOG lines to, named for
++/// the service that is given it: logd's, here.
++const LOGD_SOCKET: &str = "/dev/socket/logd";
++
++/// Whether a logd is already listening, so that ALOG output has somewhere to
++/// go and the kernel log need not carry it.
++fn logd_runs() -> bool {
++    Path::new(LOGD_SOCKET).exists()
++}
++
++/// Release the shim so that it can be preloaded into every program started
++/// here, sending their ALOG output to the kernel log.
++fn log_shim() {
++    let shim = Path::new("/tmp/liblogshim.so");
++    if !shim.exists() {
++        let _ = fs::write(shim, LOG_SHIM);
++        let _ = fs::set_permissions(shim, fs::Permissions::from_mode(0o755));
++    }
++}
++
+ /// A program that ends sooner than this after starting waits this long
+ /// before it is started again.
+ const RESTART_DELAY: Duration = Duration::from_secs(1);
+@@ -448,7 +476,16 @@ fn run(s: &Service, who: &Credentials, given: &Given) -> Result<String> {
+ /// searched after those it is given here.
+ fn command(s: &Service, who: &Credentials, given: &Given, handed: &[(String, OwnedFd)]) -> Command {
+     let mut cmd = Command::new(&s.path);
+-    cmd.args(&s.args).current_dir("/").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
++    if !logd_runs() {
++        log_shim();
++        cmd.env("LD_PRELOAD", "/tmp/liblogshim.so");
++    }
++    let kmsg = fs::OpenOptions::new().write(true).open("/dev/kmsg").ok();
++    let (out, err) = match &kmsg {
++        Some(f) => (Stdio::from(f.try_clone().unwrap()), Stdio::from(f.try_clone().unwrap())),
++        None => (Stdio::null(), Stdio::null()),
++    };
++    cmd.args(&s.args).current_dir("/").stdin(Stdio::null()).stdout(out).stderr(err);
+     let mut libraries = s.libraries.clone();
+     for (name, value) in &given.environment {
+         match name == LIBRARY_PATH {
+diff --git a/devices/udon.toml b/devices/udon.toml
+index 102a003..10b917b 100644
+--- a/devices/udon.toml
++++ b/devices/udon.toml
+@@ -1,7 +1,15 @@
+ [device]
++# The phone is the OnePlus Ace 2, codename udon: the Chinese model is PHK110
++# and the one sold elsewhere CPH2487, and their firmware runs on either. This
++# one carries CPH2487 (ro.build.version.ota = CPH2487_11.A.01_001_202411190312,
++# OTA CPH2487_14.0.0.810(EX01)), which the About page prints as the system's
++# own version. Its Android product name is ossi: every partition's build.prop
++# carries ossi in ro.product.model, so that is what the system itself reports
++# and what recovery's prop.default says. The market name is used here, since
++# that is what the settings page shows the owner.
+ codename = "udon"
+ brand = "OnePlus"
+-model = "OnePlus Ace2"
++model = "OnePlus Ace 2"
+ ab = true
+ soc = { hans = "第一代骁龙®8+移动平台", hant = "Snapdragon® 8+ Gen 1 行動平台", en = "Snapdragon® 8+ Gen 1 Mobile Platform" }
+ os_version_prop = "ro.build.display.id"
+@@ -13,21 +21,26 @@ mtp = true
+ permissive = true
+ 
+ [display]
++# The panel's own mode, 1240 by 2772 at 120, 90 and 60 Hz (card0-DSI-1/modes),
++# a Tianma NT37705 as /proc/devinfo/lcd says. The density is the system's own
++# ro.sf.lcd_density, 560, in /my_product/build.prop; the diagonal is the one
++# OnePlus markets, 6.74 inches. The radius lines a sliding page's leading
++# corners up with the panel's: 1240 wide at 6.74 inches carries the same share
++# of its width as the 133 pixels the 1440-wide build of this recovery rounds
++# to, and is to be checked by eye on the phone.
+ width = 1240
+ height = 2772
+-density = 480
+-diagonal = 6.82
+-corner_radius = 133
++density = 560
++diagonal = 6.74
++corner_radius = 115
+ 
+ [modules]
+-# 屏幕触摸: Synaptics S3910 走 SPI，外挂在一加的 HBP(hbp_core) 层之下。
+-# 依赖链按 /proc/modules 的 refcount 推出来的，实际加载顺序要上机试。
+-# rfkill, which the WLAN driver asks for, is one of the kernel's own
+-# modules on system_dlkm.
++# 屏幕触摸: Synaptics S3910（/proc/devinfo/tp 报 AA530027），走 SPI，由
++# synaptics_tcm2 与 oplus_bsp_tp_tcm_S3910 经 oplus_bsp_tp_syna_comnon 绑定，
++# 驱动目录为 synaptics-s3910 / synaptics_tcm_spi，控制节点 /dev/tcm_hbp0，
++# input 设备名为 touchpanel（event8）。这个 build 没有 hbp_core 模块，也没有
++# Goodix；加载顺序已上机验过，触摸可用。
+ sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+-# The touchscreen: Goodix's Berlin driver (goodix,gt9916S in the dtbo),
+-# behind OnePlus's touch layer. The NFC controller carries the embedded
+-# secure element the weaver reaches.
+ # machine_dlkm brings the sound card up with its whole dependency chain
+ # (spf_core, gpr, adsp_loader, wcd/wsa/lpass/swr, oplus_audio_extend).
+ # q6_dlkm is NOT in that chain but is what GPR checks for "q6 state"; it and
+@@ -43,19 +56,16 @@ sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+ # swr pin data, lpass_cdc_va_macro_probe fails with "failed to get swr pin
+ # state", the tx/rx macros keep deferring and the machine driver never
+ # registers the sound card, even with ADSP, audio_pd and APM all up.
+-# wcd939x_slave_dlkm is the soundwire slave the wcd939x codec binds to, and
+-# oplus_audio_tfa98xx_v6 registers the tfa98xx DAIs the machine driver's
+-# extension wants for its external speaker backend.
++# wcd938x_slave_dlkm is the soundwire slave the wcd938x codec binds to (this
++# build carries wcd938x/wcd937x, not the 12's wcd939x), and tfa98xx-v6_dlkm
++# registers the tfa98xx DAIs the machine driver's extension wants for its
++# external speaker backend.
+ # The machine driver's dailink table also names backends that live outside
+ # the codec chain: the haptics on the soundwire bus, the hdmi/dp codec the
+ # display brings, the stub codec, and the bluetooth slim dais. snd_soc binds
+ # a dailink by DAI name, so a missing one makes msm_asoc_machine_probe return
+ # -EPROBE_DEFER and no card is ever registered; with all of them loaded the
+ # probe completes and /dev/snd gets controlC0 and the pcm devices.
+-# rfkill comes from system_dlkm and btpower (which bt_fm_slim needs) takes
+-# symbols from it, but the vendor modules.dep does not name it as a
+-# dependency, so it has to be asked for here. Left out, btpower fails with
+-# "Unknown symbol rfkill_alloc" and bring_up stops before any service runs.
+ # This build names its parts differently from the 12's: the touchscreen is
+ # Synaptics S3910 (oplus_bsp_tp_tcm_S3910 through oplus_bsp_tp_syna_comnon and
+ # synaptics_tcm2, no Goodix anywhere), the codec slave is wcd938x and the
+@@ -70,9 +80,17 @@ load = ["pinctrl_lpi_dlkm", "oplus_bsp_tp_syna_comnon", "oplus_bsp_tp_tcm_S3910"
+ partition = "modem"
+ 
+ # The persist partition, which the phone mounts at /mnt/vendor/persist and
+-# which the secure world and the WLAN driver read.
++# which the secure world and the WLAN driver read, and the dsp partition,
++# which the phone mounts at /vendor/dsp and which holds the modules the
++# DSP loads from the host: /vendor/dsp/adsp has the audio compute modules
++# (SAPlusCmnModule, the codec and decoder modules, and the shared-library
++# map map_SHARED_LIBS_waipio.adsp.prodQ.txt). Recovery leaves it unmounted,
++# so the folder is empty there and the daemon's ADSP_LIBRARY_PATH points at
++# nothing; the DSP's bootup dynamic module load then fails with "spf status
++# 1", gsl_init gives up and the AGM service exits before any sound can be
++# opened. Mounted, the folder has its modules and that load succeeds.
+ [partitions]
+-mounted = ["persist"]
++mounted = ["persist", "dsp"]
+ 
+ # frpc-adsprpc makes this node 0600 root:root as it loads. The phone's
+ # ueventd would hand it over at 0664, but recovery's ueventd does not, so
+@@ -91,10 +109,29 @@ group = "media"
+ mode = 0o644
+ paths = ["/dev/adsprpc-smd-secure"]
+ 
++# The kernel's switch that tells whether the sound card is up. The phone's
++# init.qcom.rc has `chown media audio /sys/kernel/snd_card/card_state`, and
++# the AGM service opens it read-write as system; a recovery runs none of
++# that init, so the node stays root:root 0660 and the open fails with
++# EACCES. AGM then sleeps a second and tries again, for ever, without ever
++# registering its service: the audio library's every call waits on a
++# service that never answers. Handing the node over as the phone does lets
++# AGM read it and go on to gsl_init.
++[[owners]]
++user = "media"
++group = "audio"
++mode = 0o660
++paths = ["/sys/kernel/snd_card/card_state"]
++
++
+ # The audio PD daemon is the fastrpc client that opens the DSP's audio
+ # compute sessions. The phone starts it at early-init, before ADSP comes up.
+ # It is a long-running service, so it stays resident and reconnects when the
+ # DSP restarts. Start it before the ADSP service below.
++# The phone's init sets ADSP_LIBRARY_PATH on its line, and the daemon hands
++# that list to the DSP for it to find its modules in; a recovery starts it
++# without that line, so it is set here word for word. /vendor/dsp is the
++# partition [partitions] now mounts.
+ [[service]]
+ path = "/vendor/bin/audioadsprpcd"
+ args = ["audiopd"]
+@@ -102,6 +139,7 @@ libraries = ["/vendor/lib64", "/system/lib64"]
+ # The phone runs this daemon as media:media; mirror that identity in recovery.
+ user = "media"
+ groups = ["media"]
++environment = { ADSP_LIBRARY_PATH = ";/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp;/vendor/dsp;/odm/lib/rfsa/adsp;/vendor/lib/rfsa/adsp" }
+ 
+ # Protection domain service registry. ADSP's audio user PD is only marked up,
+ # and only then does PDR deliver the indication GPR waits for, if the DSP can
+@@ -155,12 +193,65 @@ user = "root"
+ groups = ["root"]
+ 
+ [[service]]
++# init.qcom.rc does `chown media audio /sys/kernel/aud_dev/state`. AGM (system)
++# opens it read-write; without the hand-over libagm's update_sysfs_fd gets
++# EACCES and caches a bad fd forever. The node only exists once machine_dlkm
++# has probed, which is after ADSP is started above, so this cannot be an
++# [[owners]] entry (hand_over waits for every path and aborts bring-up).
+ path = "/system/bin/sh"
+-args = ["-c", "sleep 1; echo 0 > /sys/fs/selinux/enforce"]
++args = ["-c", "sleep 1; echo 0 > /sys/fs/selinux/enforce; i=0; while [ ! -e /sys/kernel/aud_dev/state ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done; chown media:audio /sys/kernel/aud_dev/state 2>/dev/null; chmod 660 /sys/kernel/aud_dev/state 2>/dev/null; :"]
+ oneshot = true
+ user = "root"
+ groups = ["root"]
+ 
++# OnePlus's performance HAL. AGM looks this AIDL service up on every stream
++# write; when it is missing the binder lookup times out after five seconds
++# per buffer, which is what made a 4096-byte play take 20.1 s and left the
++# session in state 0 so no write could ever be issued. The phone starts it
++# from odm/etc/init/vendor-oplus-hardware-performance-V1-service.rc as root
++# with SYS_PTRACE; the recovery has no init of its own to do that.
++# Its libbinder_ndk.so calls android::IBinder::withLock, which only the
++# installed system's libbinder.so has: that folder must come first, ahead of
++# the vndk copy, or the HAL fails to link and never registers.
++[[service]]
++path = "/odm/bin/hw/vendor-oplus-hardware-performance-V1-service"
++libraries = [
++    "/mnt/system/system/lib64",
++    "/odm/lib64",
++    "/vendor/lib64",
++    "/vendor/lib64/hw",
++    "/apex/com.android.vndk.v32/lib64",
++    "/system/lib64",
++]
++# Left as root with all of root's capabilities, exactly as when the HAL was
++# started by hand and the sound came out. The phone's rc names SYS_PTRACE
++# because init drops every other capability first; root here keeps them all.
++user = "root"
++groups = ["root", "system", "readproc"]
++
++# The audio graph manager. It is the program the audio library talks to for
++# every stream: it opens a graph on the DSP through GSL, and every write to
++# a stream is a call it answers. The phone starts it with init.qcom.rc, as
++# system with the audio, media, oem_2901 and wakelock groups, and the
++# capabilities it needs to raise its threads' priority. Started here after
++# ADSP is up, as the phone's line starts it, so that a recovery can open a
++# stream without a hand.
++# The folders come first from the installed system: AGM's own libraries are
++# the phone's, and the platform ones it links against (libbinder, libutils)
++# are the installed system's build, as the WLAN supplicant's are.
++[[service]]
++path = "/vendor/bin/hw/vendor.qti.hardware.AGMIPC@1.0-service"
++libraries = [
++    "/mnt/system/system/lib64",
++    "/vendor/lib64",
++    "/vendor/lib64/hw",
++    "/apex/com.android.vndk.v32/lib64",
++    "/system/lib64",
++]
++user = "system"
++groups = ["system", "audio", "media", "oem_2901", "wakelock"]
++capabilities = ["BLOCK_SUSPEND", "SYS_NICE"]
++
+ # What the phone's own init runs once the system has finished starting, as
+ # kernel-post-boot in /vendor/etc/init/hw/init.qti.kernel.rc. The kernel
+ # starts the CPU clusters on the performance governor; the script hands them
+@@ -209,29 +300,54 @@ groups = ["nfc", "drmrpc", "system"]
+ # by name makes the whole bring-up stop before the keys' services start.
+ [wlan]
+ modules = ["icnss2", "qca_cld3_qca6490"]
+-# WCN6750 的固件启动开关。写 1 之后 icnss2 拉起 WPSS、下载
+-# qca6750/regdb.bin 和 bdwlan.elf，然后 wlan0 / p2p0 / wifi-aware0 出现。
++# 固件就绪开关。icnss2 probe 完等这一下，才去拉起 WPSS 并从 modem 分区下载
++# bdwlan 与 regdb.bin，之后 wlan0 / wlan1 / p2p0 / wifi-aware0 一起出现。
++# 这台机器只有 /sys/kernel/cnss/fs_ready 一个节点：icnss/wpss_boot 与
++# b0000000.qcom,cnss-kiwi 是 OnePlus 12（WCN6750，kiwi）才有的，这台机器上
++# 不建这两个目录，写它们会报 "No such file or directory"。
+ writes = [
+     { path = "/sys/kernel/cnss/fs_ready", value = "1" },
+-    { path = "/sys/kernel/icnss/wpss_boot", value = "1" },
+-    { path = "/sys/devices/platform/soc/b0000000.qcom,cnss-kiwi/fs_ready", value = "1" },
+ ]
+ # OnePlus's driver leaves the radio blocked until its firmware is up, which
+ # is only once the interface has been made.
+ unblock = true
++# qca_cld3_qca6490.ko asks for `wlan/WCNSS_qcom_cfg.ini`, and this phone keeps
++# that file for its chip under `/vendor/etc/wifi/qca6490/`; the recovery had
++# named the kiwi build's folder, which this phone does not carry, so the
++# driver started on its own defaults.
+ firmware = [
+-    { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
++    { name = "wlan/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/qca6490/WCNSS_qcom_cfg.ini" },
+ ]
+ interface = "wlan0"
+ supplicant = "/vendor/bin/hw/wpa_supplicant"
+-libraries = ["/system/lib64", "/vendor/lib64"]
++# The supplicant is the installed system's vendor program: libbinder_ndk.so
++# and the libbinder.so it is built against live only on that system, and the
++# vndk carries the rest of what a vendor program asks for. The installed
++# system's folders come first so that its libbinder.so is found before the
++# vndk's, which lacks the IBinder::withLock the newer libbinder_ndk.so calls.
++libraries = [
++    "/mnt/system/system/lib64",
++    "/mnt/system/system/lib64/bootstrap",
++    "/vendor/lib64",
++    "/vendor/lib64/hw",
++    "/apex/com.android.vndk.v32/lib64",
++    "/system/lib64",
++]
+ service = "android.hardware.wifi.supplicant.ISupplicant/default"
+ probe = "http://connectivitycheck.gstatic.com/generate_204"
+ 
+-# The vibration motor: Qualcomm's high-voltage haptics driver keeps an
+-# input device whose force feedback plays the click. The driver leaves the
+-# frequency at nothing until the motor is first played and says the period
+-# instead, so the recovery derives the frequency from t_lra_us.
++# The vibration motor: the PM8350B's high-voltage haptics (qcom-hv-haptics on
++# c42d000.qcom,spmi:qcom,pm8350b@3:qcom,hv-haptics@f000) keeps an input device
++# named qcom-hv-haptics, event4, whose force feedback plays the click; it is
++# the only input device in this system that takes FF_PERIODIC, and a click
++# played through it shows up in dmesg as "custom data 0 length 1641 with
++# play-rate 24000 Hz" and the FIFO playback that follows.
++# Recovery does not run the motor's calibration, so lra_frequency_hz reads 0
++# before and after a play; the period the driver does give, 5882 us, is what
++# the recovery derives the 170 Hz from.
++# aw8697.ko is loaded by the vendor's modules.load, but there is no aw86xx on
++# the i2c bus, so /dev/awinic_haptic exists and drives nothing, and the Richtap
++# vibrator HAL that would reach it never starts here. Both are harmless.
+ [haptics]
+ resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
+ period = "/sys/class/qcom-haptics/t_lra_us"
