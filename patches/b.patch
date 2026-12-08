@@ -1,3 +1,6 @@
+# Author:      SnowWolf725
+# Date:        2026/12/8
+# Description: Patch Sound for Oneplus 11R
 diff --git a/crates/skyward-binder/src/parcel.rs b/crates/skyward-binder/src/parcel.rs
 index 0e6e510..8d0161b 100644
 --- a/crates/skyward-binder/src/parcel.rs
