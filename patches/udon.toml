@@ -1,0 +1,255 @@
+[device]
+codename = "udon"
+brand = "OnePlus"
+model = "OnePlus Ace2"
+ab = true
+soc = { hans = "第一代骁龙®8+移动平台", hant = "Snapdragon® 8+ Gen 1 行動平台", en = "Snapdragon® 8+ Gen 1 Mobile Platform" }
+os_version_prop = "ro.build.display.id"
+# The stock recovery's USB setup carries adb and fastboot only; offering
+# MTP beside them resets the port on OnePlus phones; mtp.rc now handles both.
+mtp = true
+# OnePlus's SELinux policy refuses the loop worker the use of a file the
+# recovery opened, so the vndk APEX cannot be mounted while enforcing.
+permissive = true
+
+[display]
+width = 1240
+height = 2772
+density = 480
+diagonal = 6.82
+corner_radius = 133
+
+[modules]
+# 屏幕触摸: Synaptics S3910 走 SPI，外挂在一加的 HBP(hbp_core) 层之下。
+# 依赖链按 /proc/modules 的 refcount 推出来的，实际加载顺序要上机试。
+# rfkill, which the WLAN driver asks for, is one of the kernel's own
+# modules on system_dlkm.
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+# The touchscreen: Goodix's Berlin driver (goodix,gt9916S in the dtbo),
+# behind OnePlus's touch layer. The NFC controller carries the embedded
+# secure element the weaver reaches.
+# machine_dlkm brings the sound card up with its whole dependency chain
+# (spf_core, gpr, adsp_loader, wcd/wsa/lpass/swr, oplus_audio_extend).
+# q6_dlkm is NOT in that chain but is what GPR checks for "q6 state"; it and
+# the audio packet / codec macros must be in place before the ADSP service
+# below starts, or GPR misses the subsys-up notification and APM stays down.
+# frpc-adsprpc (the name has a hyphen, not the underscore modules.alias uses)
+# is the fastrpc driver: it creates /dev/adsprpc-smd and registers the lpass
+# restart notifiers the audio PD daemon needs. It is not in modules.load, so
+# without it here there is no fastrpc device at all and audioadsprpcd cannot
+# talk to the DSP.
+# pinctrl_lpi_dlkm provides the LPASS LPI gpio controller the DT's
+# qcom,lpi-gpios points at. Without it msm_cdc_pinctrl cannot build the tx/rx
+# swr pin data, lpass_cdc_va_macro_probe fails with "failed to get swr pin
+# state", the tx/rx macros keep deferring and the machine driver never
+# registers the sound card, even with ADSP, audio_pd and APM all up.
+# wcd939x_slave_dlkm is the soundwire slave the wcd939x codec binds to, and
+# oplus_audio_tfa98xx_v6 registers the tfa98xx DAIs the machine driver's
+# extension wants for its external speaker backend.
+# The machine driver's dailink table also names backends that live outside
+# the codec chain: the haptics on the soundwire bus, the hdmi/dp codec the
+# display brings, the stub codec, and the bluetooth slim dais. snd_soc binds
+# a dailink by DAI name, so a missing one makes msm_asoc_machine_probe return
+# -EPROBE_DEFER and no card is ever registered; with all of them loaded the
+# probe completes and /dev/snd gets controlC0 and the pcm devices.
+# rfkill comes from system_dlkm and btpower (which bt_fm_slim needs) takes
+# symbols from it, but the vendor modules.dep does not name it as a
+# dependency, so it has to be asked for here. Left out, btpower fails with
+# "Unknown symbol rfkill_alloc" and bring_up stops before any service runs.
+# This build names its parts differently from the 12's: the touchscreen is
+# Synaptics S3910 (oplus_bsp_tp_tcm_S3910 through oplus_bsp_tp_syna_comnon and
+# synaptics_tcm2, no Goodix anywhere), the codec slave is wcd938x and the
+# speaker amp is tfa98xx-v6_dlkm, the NFC chip is oplus_nfc (not nxp-nci), and
+# rfkill is built into this kernel rather than shipped in system_dlkm as a
+# module, so asking for it aborts the whole list.
+load = ["pinctrl_lpi_dlkm", "oplus_bsp_tp_syna_comnon", "oplus_bsp_tp_tcm_S3910", "synaptics_tcm2", "oplus_nfc", "q6_dlkm", "audio_pkt_dlkm", "lpass_cdc_tx_macro_dlkm", "lpass_cdc_va_macro_dlkm", "lpass_cdc_wsa2_macro_dlkm", "lpass_cdc_wsa_macro_dlkm", "wcd938x_slave_dlkm", "tfa98xx-v6_dlkm", "swr_haptics_dlkm", "stub_dlkm", "hdmi_dlkm", "bt_fm_slim", "machine_dlkm", "frpc-adsprpc"]
+
+# The modem partition holds the WLAN chip's firmware, which the phone
+# mounts at /vendor/firmware_mnt and its own recovery leaves unmounted.
+[firmware]
+partition = "modem"
+
+# The persist partition, which the phone mounts at /mnt/vendor/persist and
+# which the secure world and the WLAN driver read.
+[partitions]
+mounted = ["persist"]
+
+# frpc-adsprpc makes this node 0600 root:root as it loads. The phone's
+# ueventd would hand it over at 0664, but recovery's ueventd does not, so
+# audioadsprpcd running as media cannot open it and audio_pd stays down.
+[[owners]]
+user = "media"
+group = "media"
+mode = 0o664
+paths = ["/dev/adsprpc-smd"]
+
+# audioadsprpcd asks for domain 0, which needs the secure device. It is
+# left 0600 root:root here as well; the phone's ueventd gives it 0644.
+[[owners]]
+user = "media"
+group = "media"
+mode = 0o644
+paths = ["/dev/adsprpc-smd-secure"]
+
+# The audio PD daemon is the fastrpc client that opens the DSP's audio
+# compute sessions. The phone starts it at early-init, before ADSP comes up.
+# It is a long-running service, so it stays resident and reconnects when the
+# DSP restarts. Start it before the ADSP service below.
+[[service]]
+path = "/vendor/bin/audioadsprpcd"
+args = ["audiopd"]
+libraries = ["/vendor/lib64", "/system/lib64"]
+# The phone runs this daemon as media:media; mirror that identity in recovery.
+user = "media"
+groups = ["media"]
+
+# Protection domain service registry. ADSP's audio user PD is only marked up,
+# and only then does PDR deliver the indication GPR waits for, if the DSP can
+# ask someone for the domain list in the .jsn files. On the phone that someone
+# is pd-mapper, which init.target.rc starts just before it writes
+# boot_adsp/boot. Recovery had no equivalent, so audio_pd never came up even
+# with ADSP running, fastrpc connected and audioadsprpcd resident: the QMI
+# servreg notification fastrpc_pdr_cb waits for was never sent, gpr kept
+# reporting "q6 state is down" and APM stayed down, leaving /dev/snd with the
+# timer alone. It reads /vendor/firmware_mnt/image/adspua.jsn, which
+# [firmware] above already mounts.
+[[service]]
+path = "/vendor/bin/pd-mapper"
+libraries = ["/vendor/lib64", "/system/lib64"]
+user = "system"
+groups = ["system"]
+
+# pd-mapper registers its QMI service asynchronously; let the registration
+# land before the DSP boots and asks for the list.
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "sleep 1"]
+oneshot = true
+user = "root"
+groups = ["root"]
+
+# The kernel's direct firmware load succeeds while SELinux is permissive,
+# so q6v5_pas skips the sysfs fallback that fetches adsp_dtb.mdt/b01/b02.
+# ADSP then boots on adsp.mdt alone, audio_pd never comes up, and APM stays
+# down. The phone's own enforcing boot takes that fallback. Be enforcing
+# only across the load, then go back to permissive for the recovery UI.
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "echo 1 > /sys/fs/selinux/enforce"]
+oneshot = true
+user = "root"
+groups = ["root"]
+
+# The battery gauge and the charging screen run on ADSP; start it, but
+# leave MSS (the cellular modem) offline: starting MSS wedges this kernel's
+# modem watchdog. ADSP alone gives the battery icon its reading.
+# This kernel has no /sys/kernel/boot_adsp; its ADSP is remoteproc1, which
+# is started by writing `start` to its state. A failed oneshot stops the
+# whole bring-up, including the phone's key services, so this has to name
+# a node the phone really has.
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "echo start > /sys/class/remoteproc/remoteproc1/state"]
+oneshot = true
+user = "root"
+groups = ["root"]
+
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "sleep 1; echo 0 > /sys/fs/selinux/enforce"]
+oneshot = true
+user = "root"
+groups = ["root"]
+
+# What the phone's own init runs once the system has finished starting, as
+# kernel-post-boot in /vendor/etc/init/hw/init.qti.kernel.rc. The kernel
+# starts the CPU clusters on the performance governor; the script hands them
+# to WALT and lets idle CPUs power down.
+[[service]]
+path = "/vendor/bin/sh"
+args = ["/vendor/bin/init.kernel.post_boot.sh"]
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system", "wakelock", "graphics"]
+
+# The NFC chip carries the phone's embedded secure element, which the
+# weaver reaches through Android's secure element service. The key services
+# cannot start without the NFC stack: the NXP eSE service waits for the NFC
+# service, and the weaver waits for the eSE service.
+[[service]]
+path = "/odm/bin/hw/vendor.oplus.hardware.nfc_aidl-service"
+libraries = ["/mnt/system/system/lib64", "/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64"]
+user = "nfc"
+groups = ["nfc"]
+
+[[service]]
+path = "/odm/bin/hw/vendor.oplus.hardware.nfcExtns-service"
+libraries = ["/mnt/system/system/lib64", "/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64"]
+user = "system"
+groups = ["nfc", "system"]
+
+# This build carries the NXP HAL as a HIDL program at a different name:
+# /odm/bin/hw/vendor.nxp.hardware.nfc@1.2-service. The AIDL name from the
+# 12's build is not here, and naming it stops the whole bring-up before
+# any of the phone's key services are started.
+[[service]]
+path = "/odm/bin/hw/vendor.nxp.hardware.nfc@1.2-service"
+libraries = ["/mnt/system/system/lib64", "/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64"]
+user = "nfc"
+groups = ["nfc", "drmrpc", "system"]
+
+# The modem (mss) is deliberately not started: on this Milk kernel its
+# firmware watchdog resets the phone to EDL within a minute. WLAN comes up
+# without it; only cellular is unavailable in recovery, and nothing here
+# needs it.
+# WLAN: Qualcomm's QCA6490 on PCIe (device 0x1103), driven by
+# qca_cld3_qca6490. The kiwi build is for device 0x1107 and rejects this
+# phone with EINVAL; rfkill is built into this kernel, so asking for either
+# by name makes the whole bring-up stop before the keys' services start.
+[wlan]
+modules = ["icnss2", "qca_cld3_qca6490"]
+# WCN6750 的固件启动开关。写 1 之后 icnss2 拉起 WPSS、下载
+# qca6750/regdb.bin 和 bdwlan.elf，然后 wlan0 / p2p0 / wifi-aware0 出现。
+writes = [
+    { path = "/sys/kernel/cnss/fs_ready", value = "1" },
+    { path = "/sys/kernel/icnss/wpss_boot", value = "1" },
+    { path = "/sys/devices/platform/soc/b0000000.qcom,cnss-kiwi/fs_ready", value = "1" },
+]
+# OnePlus's driver leaves the radio blocked until its firmware is up, which
+# is only once the interface has been made.
+unblock = true
+firmware = [
+    { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
+]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connectivitycheck.gstatic.com/generate_204"
+
+# The vibration motor: Qualcomm's high-voltage haptics driver keeps an
+# input device whose force feedback plays the click. The driver leaves the
+# frequency at nothing until the motor is first played and says the period
+# instead, so the recovery derives the frequency from t_lra_us.
+[haptics]
+resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
+period = "/sys/class/qcom-haptics/t_lra_us"
+strength = { lightest = 0.25, strongest = 0.75 }
+
+[backup]
+efs = ["modemst1", "modemst2", "fsg", "fsc", "persist"]
+# TODO: 一加的安全世界数据目录
+data_skipped = ["vendor/tzstorage", "vendor/qtee", "vendor/fingerprint", "vendor/fpc", "vendor/goodix"]
+
+[wipe]
+logs = [
+    "/data/vendor/diag",
+    "/data/vendor/log",
+    "/data/vendor/oplus/log",
+    "/data/vendor/olog",
+    "/data/vendor/ramdump",
+    "/data/vendor/ssrdump",
+    "/data/vendor/tombstones",
+    "/data/vendor/wifi",
+]
