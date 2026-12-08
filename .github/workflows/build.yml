@@ -18,13 +18,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-             submodules: false
+             submodules: true
 
       - uses: ./.github/actions/setup
   
       - name: Build the recovery service for the phone
         run: |
-          git submodule update --init --recursive
           cd skyward
           git switch main
           git pull
