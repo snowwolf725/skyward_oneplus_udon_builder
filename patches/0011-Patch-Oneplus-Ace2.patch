@@ -1,6 +1,23 @@
-# Author:      SnowWolf725
-# Date:        2026/12/8
-# Description: Patch Sound for Oneplus 11R
+From 17c89dce5c14e20d66706d68e29239a58f4821c6 Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Thu, 10 Dec 2026 15:22:32 +0800
+Subject: [PATCH] Patch Oneplus Ace2
+
+---
+ crates/skyward-binder/src/parcel.rs   |   2 +-
+ crates/skyward-bootimg/src/ramdisk.rs |  42 +++++++-
+ crates/skyward-config/src/lib.rs      |   7 ++
+ crates/skyward-info/src/lib.rs        |  23 ++++-
+ crates/skyward-pack/src/main.rs       |  35 +++++++
+ crates/skyward-programs/src/naming.rs |   2 +
+ crates/skyward-programs/src/phone.rs  |  15 +++
+ crates/skyward-programs/src/secure.rs |  39 +++++---
+ crates/skyward-sys/src/ueventd.rs     |   3 +-
+ crates/skyward/src/keys.rs            |  22 ++++-
+ crates/skyward/src/secure.rs          | 133 +++++++++++++++++++++++++-
+ crates/skyward/src/services.rs        |  39 +++++++-
+ 12 files changed, 333 insertions(+), 29 deletions(-)
+
 diff --git a/crates/skyward-binder/src/parcel.rs b/crates/skyward-binder/src/parcel.rs
 index 0e6e510..8d0161b 100644
 --- a/crates/skyward-binder/src/parcel.rs
@@ -75,10 +92,10 @@ index a266fa3..1f44f5f 100644
  /// unpacker reads: the magic number, then each 8 MiB of `input` as one LZ4
  /// block with its compressed length before it. The kernel reads the ramdisks
 diff --git a/crates/skyward-config/src/lib.rs b/crates/skyward-config/src/lib.rs
-index 33aaebd..d91654f 100644
+index 03032de..71840f0 100644
 --- a/crates/skyward-config/src/lib.rs
 +++ b/crates/skyward-config/src/lib.rs
-@@ -434,6 +434,13 @@ pub struct Service {
+@@ -456,6 +456,13 @@ pub struct Service {
      /// names it: it keeps these alone, through its change of user.
      #[serde(default)]
      pub capabilities: Vec<String>,
@@ -138,7 +155,7 @@ index d0452a9..777429f 100644
      }
  }
 diff --git a/crates/skyward-pack/src/main.rs b/crates/skyward-pack/src/main.rs
-index 4183350..8fbe9a0 100644
+index ae775c7..d3a671d 100644
 --- a/crates/skyward-pack/src/main.rs
 +++ b/crates/skyward-pack/src/main.rs
 @@ -154,6 +154,41 @@ fn main() -> Result<()> {
@@ -622,275 +639,6 @@ index addcc9b..40190cd 100644
      let mut libraries = s.libraries.clone();
      for (name, value) in &given.environment {
          match name == LIBRARY_PATH {
-diff --git a/devices/udon.toml b/devices/udon.toml
-index 102a003..10b917b 100644
---- a/devices/udon.toml
-+++ b/devices/udon.toml
-@@ -1,7 +1,15 @@
- [device]
-+# The phone is the OnePlus Ace 2, codename udon: the Chinese model is PHK110
-+# and the one sold elsewhere CPH2487, and their firmware runs on either. This
-+# one carries CPH2487 (ro.build.version.ota = CPH2487_11.A.01_001_202411190312,
-+# OTA CPH2487_14.0.0.810(EX01)), which the About page prints as the system's
-+# own version. Its Android product name is ossi: every partition's build.prop
-+# carries ossi in ro.product.model, so that is what the system itself reports
-+# and what recovery's prop.default says. The market name is used here, since
-+# that is what the settings page shows the owner.
- codename = "udon"
- brand = "OnePlus"
--model = "OnePlus Ace2"
-+model = "OnePlus Ace 2"
- ab = true
- soc = { hans = "第一代骁龙®8+移动平台", hant = "Snapdragon® 8+ Gen 1 行動平台", en = "Snapdragon® 8+ Gen 1 Mobile Platform" }
- os_version_prop = "ro.build.display.id"
-@@ -13,21 +21,26 @@ mtp = true
- permissive = true
- 
- [display]
-+# The panel's own mode, 1240 by 2772 at 120, 90 and 60 Hz (card0-DSI-1/modes),
-+# a Tianma NT37705 as /proc/devinfo/lcd says. The density is the system's own
-+# ro.sf.lcd_density, 560, in /my_product/build.prop; the diagonal is the one
-+# OnePlus markets, 6.74 inches. The radius lines a sliding page's leading
-+# corners up with the panel's: 1240 wide at 6.74 inches carries the same share
-+# of its width as the 133 pixels the 1440-wide build of this recovery rounds
-+# to, and is to be checked by eye on the phone.
- width = 1240
- height = 2772
--density = 480
--diagonal = 6.82
--corner_radius = 133
-+density = 560
-+diagonal = 6.74
-+corner_radius = 115
- 
- [modules]
--# 屏幕触摸: Synaptics S3910 走 SPI，外挂在一加的 HBP(hbp_core) 层之下。
--# 依赖链按 /proc/modules 的 refcount 推出来的，实际加载顺序要上机试。
--# rfkill, which the WLAN driver asks for, is one of the kernel's own
--# modules on system_dlkm.
-+# 屏幕触摸: Synaptics S3910（/proc/devinfo/tp 报 AA530027），走 SPI，由
-+# synaptics_tcm2 与 oplus_bsp_tp_tcm_S3910 经 oplus_bsp_tp_syna_comnon 绑定，
-+# 驱动目录为 synaptics-s3910 / synaptics_tcm_spi，控制节点 /dev/tcm_hbp0，
-+# input 设备名为 touchpanel（event8）。这个 build 没有 hbp_core 模块，也没有
-+# Goodix；加载顺序已上机验过，触摸可用。
- sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
--# The touchscreen: Goodix's Berlin driver (goodix,gt9916S in the dtbo),
--# behind OnePlus's touch layer. The NFC controller carries the embedded
--# secure element the weaver reaches.
- # machine_dlkm brings the sound card up with its whole dependency chain
- # (spf_core, gpr, adsp_loader, wcd/wsa/lpass/swr, oplus_audio_extend).
- # q6_dlkm is NOT in that chain but is what GPR checks for "q6 state"; it and
-@@ -43,19 +56,16 @@ sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
- # swr pin data, lpass_cdc_va_macro_probe fails with "failed to get swr pin
- # state", the tx/rx macros keep deferring and the machine driver never
- # registers the sound card, even with ADSP, audio_pd and APM all up.
--# wcd939x_slave_dlkm is the soundwire slave the wcd939x codec binds to, and
--# oplus_audio_tfa98xx_v6 registers the tfa98xx DAIs the machine driver's
--# extension wants for its external speaker backend.
-+# wcd938x_slave_dlkm is the soundwire slave the wcd938x codec binds to (this
-+# build carries wcd938x/wcd937x, not the 12's wcd939x), and tfa98xx-v6_dlkm
-+# registers the tfa98xx DAIs the machine driver's extension wants for its
-+# external speaker backend.
- # The machine driver's dailink table also names backends that live outside
- # the codec chain: the haptics on the soundwire bus, the hdmi/dp codec the
- # display brings, the stub codec, and the bluetooth slim dais. snd_soc binds
- # a dailink by DAI name, so a missing one makes msm_asoc_machine_probe return
- # -EPROBE_DEFER and no card is ever registered; with all of them loaded the
- # probe completes and /dev/snd gets controlC0 and the pcm devices.
--# rfkill comes from system_dlkm and btpower (which bt_fm_slim needs) takes
--# symbols from it, but the vendor modules.dep does not name it as a
--# dependency, so it has to be asked for here. Left out, btpower fails with
--# "Unknown symbol rfkill_alloc" and bring_up stops before any service runs.
- # This build names its parts differently from the 12's: the touchscreen is
- # Synaptics S3910 (oplus_bsp_tp_tcm_S3910 through oplus_bsp_tp_syna_comnon and
- # synaptics_tcm2, no Goodix anywhere), the codec slave is wcd938x and the
-@@ -70,9 +80,17 @@ load = ["pinctrl_lpi_dlkm", "oplus_bsp_tp_syna_comnon", "oplus_bsp_tp_tcm_S3910"
- partition = "modem"
- 
- # The persist partition, which the phone mounts at /mnt/vendor/persist and
--# which the secure world and the WLAN driver read.
-+# which the secure world and the WLAN driver read, and the dsp partition,
-+# which the phone mounts at /vendor/dsp and which holds the modules the
-+# DSP loads from the host: /vendor/dsp/adsp has the audio compute modules
-+# (SAPlusCmnModule, the codec and decoder modules, and the shared-library
-+# map map_SHARED_LIBS_waipio.adsp.prodQ.txt). Recovery leaves it unmounted,
-+# so the folder is empty there and the daemon's ADSP_LIBRARY_PATH points at
-+# nothing; the DSP's bootup dynamic module load then fails with "spf status
-+# 1", gsl_init gives up and the AGM service exits before any sound can be
-+# opened. Mounted, the folder has its modules and that load succeeds.
- [partitions]
--mounted = ["persist"]
-+mounted = ["persist", "dsp"]
- 
- # frpc-adsprpc makes this node 0600 root:root as it loads. The phone's
- # ueventd would hand it over at 0664, but recovery's ueventd does not, so
-@@ -91,10 +109,29 @@ group = "media"
- mode = 0o644
- paths = ["/dev/adsprpc-smd-secure"]
- 
-+# The kernel's switch that tells whether the sound card is up. The phone's
-+# init.qcom.rc has `chown media audio /sys/kernel/snd_card/card_state`, and
-+# the AGM service opens it read-write as system; a recovery runs none of
-+# that init, so the node stays root:root 0660 and the open fails with
-+# EACCES. AGM then sleeps a second and tries again, for ever, without ever
-+# registering its service: the audio library's every call waits on a
-+# service that never answers. Handing the node over as the phone does lets
-+# AGM read it and go on to gsl_init.
-+[[owners]]
-+user = "media"
-+group = "audio"
-+mode = 0o660
-+paths = ["/sys/kernel/snd_card/card_state"]
-+
-+
- # The audio PD daemon is the fastrpc client that opens the DSP's audio
- # compute sessions. The phone starts it at early-init, before ADSP comes up.
- # It is a long-running service, so it stays resident and reconnects when the
- # DSP restarts. Start it before the ADSP service below.
-+# The phone's init sets ADSP_LIBRARY_PATH on its line, and the daemon hands
-+# that list to the DSP for it to find its modules in; a recovery starts it
-+# without that line, so it is set here word for word. /vendor/dsp is the
-+# partition [partitions] now mounts.
- [[service]]
- path = "/vendor/bin/audioadsprpcd"
- args = ["audiopd"]
-@@ -102,6 +139,7 @@ libraries = ["/vendor/lib64", "/system/lib64"]
- # The phone runs this daemon as media:media; mirror that identity in recovery.
- user = "media"
- groups = ["media"]
-+environment = { ADSP_LIBRARY_PATH = ";/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp;/vendor/dsp;/odm/lib/rfsa/adsp;/vendor/lib/rfsa/adsp" }
- 
- # Protection domain service registry. ADSP's audio user PD is only marked up,
- # and only then does PDR deliver the indication GPR waits for, if the DSP can
-@@ -155,12 +193,65 @@ user = "root"
- groups = ["root"]
- 
- [[service]]
-+# init.qcom.rc does `chown media audio /sys/kernel/aud_dev/state`. AGM (system)
-+# opens it read-write; without the hand-over libagm's update_sysfs_fd gets
-+# EACCES and caches a bad fd forever. The node only exists once machine_dlkm
-+# has probed, which is after ADSP is started above, so this cannot be an
-+# [[owners]] entry (hand_over waits for every path and aborts bring-up).
- path = "/system/bin/sh"
--args = ["-c", "sleep 1; echo 0 > /sys/fs/selinux/enforce"]
-+args = ["-c", "sleep 1; echo 0 > /sys/fs/selinux/enforce; i=0; while [ ! -e /sys/kernel/aud_dev/state ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done; chown media:audio /sys/kernel/aud_dev/state 2>/dev/null; chmod 660 /sys/kernel/aud_dev/state 2>/dev/null; :"]
- oneshot = true
- user = "root"
- groups = ["root"]
- 
-+# OnePlus's performance HAL. AGM looks this AIDL service up on every stream
-+# write; when it is missing the binder lookup times out after five seconds
-+# per buffer, which is what made a 4096-byte play take 20.1 s and left the
-+# session in state 0 so no write could ever be issued. The phone starts it
-+# from odm/etc/init/vendor-oplus-hardware-performance-V1-service.rc as root
-+# with SYS_PTRACE; the recovery has no init of its own to do that.
-+# Its libbinder_ndk.so calls android::IBinder::withLock, which only the
-+# installed system's libbinder.so has: that folder must come first, ahead of
-+# the vndk copy, or the HAL fails to link and never registers.
-+[[service]]
-+path = "/odm/bin/hw/vendor-oplus-hardware-performance-V1-service"
-+libraries = [
-+    "/mnt/system/system/lib64",
-+    "/odm/lib64",
-+    "/vendor/lib64",
-+    "/vendor/lib64/hw",
-+    "/apex/com.android.vndk.v32/lib64",
-+    "/system/lib64",
-+]
-+# Left as root with all of root's capabilities, exactly as when the HAL was
-+# started by hand and the sound came out. The phone's rc names SYS_PTRACE
-+# because init drops every other capability first; root here keeps them all.
-+user = "root"
-+groups = ["root", "system", "readproc"]
-+
-+# The audio graph manager. It is the program the audio library talks to for
-+# every stream: it opens a graph on the DSP through GSL, and every write to
-+# a stream is a call it answers. The phone starts it with init.qcom.rc, as
-+# system with the audio, media, oem_2901 and wakelock groups, and the
-+# capabilities it needs to raise its threads' priority. Started here after
-+# ADSP is up, as the phone's line starts it, so that a recovery can open a
-+# stream without a hand.
-+# The folders come first from the installed system: AGM's own libraries are
-+# the phone's, and the platform ones it links against (libbinder, libutils)
-+# are the installed system's build, as the WLAN supplicant's are.
-+[[service]]
-+path = "/vendor/bin/hw/vendor.qti.hardware.AGMIPC@1.0-service"
-+libraries = [
-+    "/mnt/system/system/lib64",
-+    "/vendor/lib64",
-+    "/vendor/lib64/hw",
-+    "/apex/com.android.vndk.v32/lib64",
-+    "/system/lib64",
-+]
-+user = "system"
-+groups = ["system", "audio", "media", "oem_2901", "wakelock"]
-+capabilities = ["BLOCK_SUSPEND", "SYS_NICE"]
-+
- # What the phone's own init runs once the system has finished starting, as
- # kernel-post-boot in /vendor/etc/init/hw/init.qti.kernel.rc. The kernel
- # starts the CPU clusters on the performance governor; the script hands them
-@@ -209,29 +300,54 @@ groups = ["nfc", "drmrpc", "system"]
- # by name makes the whole bring-up stop before the keys' services start.
- [wlan]
- modules = ["icnss2", "qca_cld3_qca6490"]
--# WCN6750 的固件启动开关。写 1 之后 icnss2 拉起 WPSS、下载
--# qca6750/regdb.bin 和 bdwlan.elf，然后 wlan0 / p2p0 / wifi-aware0 出现。
-+# 固件就绪开关。icnss2 probe 完等这一下，才去拉起 WPSS 并从 modem 分区下载
-+# bdwlan 与 regdb.bin，之后 wlan0 / wlan1 / p2p0 / wifi-aware0 一起出现。
-+# 这台机器只有 /sys/kernel/cnss/fs_ready 一个节点：icnss/wpss_boot 与
-+# b0000000.qcom,cnss-kiwi 是 OnePlus 12（WCN6750，kiwi）才有的，这台机器上
-+# 不建这两个目录，写它们会报 "No such file or directory"。
- writes = [
-     { path = "/sys/kernel/cnss/fs_ready", value = "1" },
--    { path = "/sys/kernel/icnss/wpss_boot", value = "1" },
--    { path = "/sys/devices/platform/soc/b0000000.qcom,cnss-kiwi/fs_ready", value = "1" },
- ]
- # OnePlus's driver leaves the radio blocked until its firmware is up, which
- # is only once the interface has been made.
- unblock = true
-+# qca_cld3_qca6490.ko asks for `wlan/WCNSS_qcom_cfg.ini`, and this phone keeps
-+# that file for its chip under `/vendor/etc/wifi/qca6490/`; the recovery had
-+# named the kiwi build's folder, which this phone does not carry, so the
-+# driver started on its own defaults.
- firmware = [
--    { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
-+    { name = "wlan/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/qca6490/WCNSS_qcom_cfg.ini" },
- ]
- interface = "wlan0"
- supplicant = "/vendor/bin/hw/wpa_supplicant"
--libraries = ["/system/lib64", "/vendor/lib64"]
-+# The supplicant is the installed system's vendor program: libbinder_ndk.so
-+# and the libbinder.so it is built against live only on that system, and the
-+# vndk carries the rest of what a vendor program asks for. The installed
-+# system's folders come first so that its libbinder.so is found before the
-+# vndk's, which lacks the IBinder::withLock the newer libbinder_ndk.so calls.
-+libraries = [
-+    "/mnt/system/system/lib64",
-+    "/mnt/system/system/lib64/bootstrap",
-+    "/vendor/lib64",
-+    "/vendor/lib64/hw",
-+    "/apex/com.android.vndk.v32/lib64",
-+    "/system/lib64",
-+]
- service = "android.hardware.wifi.supplicant.ISupplicant/default"
- probe = "http://connectivitycheck.gstatic.com/generate_204"
- 
--# The vibration motor: Qualcomm's high-voltage haptics driver keeps an
--# input device whose force feedback plays the click. The driver leaves the
--# frequency at nothing until the motor is first played and says the period
--# instead, so the recovery derives the frequency from t_lra_us.
-+# The vibration motor: the PM8350B's high-voltage haptics (qcom-hv-haptics on
-+# c42d000.qcom,spmi:qcom,pm8350b@3:qcom,hv-haptics@f000) keeps an input device
-+# named qcom-hv-haptics, event4, whose force feedback plays the click; it is
-+# the only input device in this system that takes FF_PERIODIC, and a click
-+# played through it shows up in dmesg as "custom data 0 length 1641 with
-+# play-rate 24000 Hz" and the FIFO playback that follows.
-+# Recovery does not run the motor's calibration, so lra_frequency_hz reads 0
-+# before and after a play; the period the driver does give, 5882 us, is what
-+# the recovery derives the 170 Hz from.
-+# aw8697.ko is loaded by the vendor's modules.load, but there is no aw86xx on
-+# the i2c bus, so /dev/awinic_haptic exists and drives nothing, and the Richtap
-+# vibrator HAL that would reach it never starts here. Both are harmless.
- [haptics]
- resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
- period = "/sys/class/qcom-haptics/t_lra_us"
+-- 
+2.43.0
+

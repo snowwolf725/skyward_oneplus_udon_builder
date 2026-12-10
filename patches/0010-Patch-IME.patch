@@ -1,8 +1,32 @@
-# Author:      SnowWolf725
-# Date:        2026/12/7
-# Description: Patch IME
+From 27e66eecccc7277a86d4425161de6bab555106cf Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Wed, 9 Dec 2026 21:15:58 +0800
+Subject: [PATCH] Patch IME
+
+---
+ crates/skyward-preview/src/main.rs    |   19 +-
+ crates/skyward-ui/src/app/act.rs      |   66 +
+ crates/skyward-ui/src/app/entry.rs    |    3 +
+ crates/skyward-ui/src/app/mod.rs      |   14 +
+ crates/skyward-ui/src/app/nav.rs      |    2 +
+ crates/skyward-ui/src/app/state.rs    |    3 +
+ crates/skyward-ui/src/app/terminal.rs |    1 +
+ crates/skyward-ui/src/app/wlan.rs     |   30 +
+ crates/skyward-ui/src/lib.rs          |    2 +
+ crates/skyward-ui/src/pages.rs        |   44 +-
+ crates/skyward-ui/src/surface.rs      |    1 +
+ crates/skyward-ui/src/term.rs         |    2 +-
+ crates/skyward-ui/src/widgets.rs      |  141 +-
+ crates/skyward-ui/src/zhuyin.rs       |  201 +++
+ crates/skyward-ui/src/zhuyin_data.rs  | 1716 +++++++++++++++++++++++++
+ tools/gen_zhuyin.py                   |  261 ++++
+ 16 files changed, 2465 insertions(+), 41 deletions(-)
+ create mode 100755 crates/skyward-ui/src/zhuyin.rs
+ create mode 100644 crates/skyward-ui/src/zhuyin_data.rs
+ create mode 100755 tools/gen_zhuyin.py
+
 diff --git a/crates/skyward-preview/src/main.rs b/crates/skyward-preview/src/main.rs
-index d086e34..17d3a4b 100644
+index 5dd8957..4bcfb94 100644
 --- a/crates/skyward-preview/src/main.rs
 +++ b/crates/skyward-preview/src/main.rs
 @@ -17,6 +17,7 @@ use skyward_ui::app::{
@@ -13,7 +37,7 @@ index d086e34..17d3a4b 100644
  use skyward_ui::{editor, fmt, pages, Canvas, Ctx, Fonts, Lang, Theme};
  use skyward_vab::{BootSlots, FailureCode, Hold, Slot, SnapshotState, Standing};
  use std::collections::BTreeSet;
-@@ -437,7 +438,7 @@ fn main() -> Result<()> {
+@@ -444,7 +445,7 @@ fn main() -> Result<()> {
      let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
          app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
      };
@@ -22,7 +46,7 @@ index d086e34..17d3a4b 100644
          ("11-install-light-locked", Screen::Install, false, &|app| {
              app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
          }),
-@@ -662,6 +663,22 @@ fn main() -> Result<()> {
+@@ -669,6 +670,22 @@ fn main() -> Result<()> {
          }),
          ("153-wlan-light-searching", Screen::Wlan, false, &|app| app.state.wlan = Some(Wlan { power: Power::On, ..Wlan::default() })),
          ("154-wlan-add-light", Screen::WlanAdd, false, &|app| adding(app, "", Security::Open, Field::Name, false)),
@@ -46,7 +70,7 @@ index d086e34..17d3a4b 100644
              adding(app, "Skyward-Attic", Security::Psk, Field::Password, false);
              app.state.password = "skyward2024".into();
 diff --git a/crates/skyward-ui/src/app/act.rs b/crates/skyward-ui/src/app/act.rs
-index 02b8bb6..41406fb 100644
+index 46fc8a2..2b0e11f 100644
 --- a/crates/skyward-ui/src/app/act.rs
 +++ b/crates/skyward-ui/src/app/act.rs
 @@ -1,6 +1,7 @@
@@ -57,7 +81,7 @@ index 02b8bb6..41406fb 100644
  
  impl App {
      /// Carry out a tapped control.
-@@ -186,6 +187,7 @@ impl App {
+@@ -192,6 +193,7 @@ impl App {
              Action::RenameEntry => {
                  self.state.new_name = self.state.file.as_ref().expect("the file page shows an entry").name.clone();
                  self.state.layer = Layer::Letters;
@@ -65,7 +89,7 @@ index 02b8bb6..41406fb 100644
                  self.open(Screen::Rename);
              }
              Action::EditEntry => return vec![Effect::OpenText(self.entry_path())],
-@@ -373,6 +375,7 @@ impl App {
+@@ -379,6 +381,7 @@ impl App {
                  let running = self.term.as_ref().is_some_and(|term| term.running);
                  self.open(Screen::Terminal);
                  self.state.layer = Layer::Letters;
@@ -73,7 +97,7 @@ index 02b8bb6..41406fb 100644
                  if running {
                      return vec![Effect::ShellTo(folder)];
                  }
-@@ -462,6 +465,7 @@ impl App {
+@@ -468,6 +471,7 @@ impl App {
                  self.state.password.clear();
                  self.state.show_password = false;
                  self.state.layer = Layer::Letters;
@@ -81,7 +105,7 @@ index 02b8bb6..41406fb 100644
                  self.open(Screen::WlanAdd);
              }
              Action::TypeInto(field) => {
-@@ -471,6 +475,24 @@ impl App {
+@@ -477,6 +481,24 @@ impl App {
                      self.refresh();
                  }
              }
@@ -106,7 +130,7 @@ index 02b8bb6..41406fb 100644
              Action::ChooseSecurity => {
                  self.state.adding.as_mut().expect("the protection is on the page that adds a network").choosing = true;
                  // The page draws the row held down while its list is open.
-@@ -602,6 +624,49 @@ impl App {
+@@ -608,6 +630,49 @@ impl App {
      /// opens the first result of a search, and runs a terminal's command.
      fn type_key(&mut self, cap: Cap, now: u64) -> Vec<Effect> {
          let (l, layer) = (self.state.lang, self.state.layer);
@@ -156,7 +180,7 @@ index 02b8bb6..41406fb 100644
          match cap {
              Cap::Char(ch) => {
                  let shifted = self.state.layer == Layer::Shifted;
-@@ -623,6 +688,7 @@ impl App {
+@@ -629,6 +694,7 @@ impl App {
                  self.state.layer = if self.state.layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted };
              }
              Cap::Show(layer) => self.state.layer = layer,
@@ -193,7 +217,7 @@ index 3511e99..74f2a7f 100644
          self.edits += 1;
          // The keyboard stays as it was while its keys do.
 diff --git a/crates/skyward-ui/src/app/mod.rs b/crates/skyward-ui/src/app/mod.rs
-index e11bd4d..651d86e 100644
+index 86de679..eccea8e 100644
 --- a/crates/skyward-ui/src/app/mod.rs
 +++ b/crates/skyward-ui/src/app/mod.rs
 @@ -23,6 +23,7 @@ use crate::term::{self, Term, TermKey};
@@ -204,7 +228,7 @@ index e11bd4d..651d86e 100644
  use skyward_info::DeviceInfo;
  use skyward_install::{Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
  use skyward_net::download::{Failure, Progress};
-@@ -299,6 +300,12 @@ pub enum Action {
+@@ -300,6 +301,12 @@ pub enum Action {
      SystemSize(usize),
      /// A key of the on-screen keyboard.
      Type(Cap),
@@ -217,7 +241,7 @@ index e11bd4d..651d86e 100644
      /// A key of the row above the keyboard, the terminal's or the editor's.
      TermKey(TermKey),
      /// Empty the search field.
-@@ -1597,6 +1604,13 @@ impl App {
+@@ -1655,6 +1662,13 @@ impl App {
  
      /// What the page shows changed only in rows `first..end`: draw those
      /// again, and the rest stays as drawn.
@@ -232,10 +256,10 @@ index e11bd4d..651d86e 100644
          if self.frame.is_none() {
              return;
 diff --git a/crates/skyward-ui/src/app/nav.rs b/crates/skyward-ui/src/app/nav.rs
-index a53dab3..f4c5951 100644
+index 9487f10..c1cb3a9 100644
 --- a/crates/skyward-ui/src/app/nav.rs
 +++ b/crates/skyward-ui/src/app/nav.rs
-@@ -294,10 +294,12 @@ impl App {
+@@ -334,10 +334,12 @@ impl App {
              Screen::Search => {
                  self.state.search.clear();
                  self.state.layer = Layer::Letters;
@@ -350,7 +374,7 @@ index c9bd535..38422e0 100644
  pub use app::App;
  pub use canvas::Canvas;
 diff --git a/crates/skyward-ui/src/pages.rs b/crates/skyward-ui/src/pages.rs
-index fee3424..14a8f4f 100644
+index 98f51e2..b89ad14 100644
 --- a/crates/skyward-ui/src/pages.rs
 +++ b/crates/skyward-ui/src/pages.rs
 @@ -16,6 +16,7 @@ use crate::search;
@@ -361,7 +385,7 @@ index fee3424..14a8f4f 100644
  use crate::icons::{self, Icon};
  use crate::widgets::{self, Caption, Detail, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
  use skyward_info::{DeviceInfo, VERSION};
-@@ -695,7 +696,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
+@@ -699,7 +700,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
      let bottom = match keys {
          Keys::Letters => {
              let top = m.h as f32 - widgets::keyboard_height(t);
@@ -370,7 +394,7 @@ index fee3424..14a8f4f 100644
              if !checking {
                  out.extend(caps.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
              }
-@@ -1461,8 +1462,47 @@ pub fn wipe(cx: &Ctx) -> Frame {
+@@ -1465,8 +1466,47 @@ pub fn wipe(cx: &Ctx) -> Frame {
  /// is, and its keys as touch targets.
  fn keyboard_hits(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, enter: &str, out: &mut Vec<Hit>) -> f32 {
      let top = t.m.h as f32 - widgets::keyboard_height(t);
@@ -445,10 +469,10 @@ index cff26e7..9cd0522 100644
                  Vec::new()
              }
 diff --git a/crates/skyward-ui/src/widgets.rs b/crates/skyward-ui/src/widgets.rs
-index e3eee32..24d149e 100644
+index 3f9792f..9f2d086 100644
 --- a/crates/skyward-ui/src/widgets.rs
 +++ b/crates/skyward-ui/src/widgets.rs
-@@ -2775,6 +2775,8 @@ pub enum Layer {
+@@ -2833,6 +2833,8 @@ pub enum Layer {
      Digits,
      /// The rest of the ASCII symbols.
      Symbols,
@@ -457,7 +481,7 @@ index e3eee32..24d149e 100644
  }
  
  /// A key of the on-screen keyboard.
-@@ -2787,15 +2789,18 @@ pub enum Cap {
+@@ -2845,15 +2847,18 @@ pub enum Cap {
      Enter,
      /// Show another layer.
      Show(Layer),
@@ -480,7 +504,7 @@ index e3eee32..24d149e 100644
      }
  }
  
-@@ -2823,7 +2828,7 @@ pub fn keyboard_height(t: &Theme) -> f32 {
+@@ -2881,7 +2886,7 @@ pub fn keyboard_height(t: &Theme) -> f32 {
  /// key answers a touch, the gaps between keys shared out among their
  /// neighbours.
  #[allow(clippy::too_many_arguments)]
@@ -488,8 +512,8 @@ index e3eee32..24d149e 100644
 +pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: Layer, pressed: Option<Cap>, ime: &str, enter: &str) -> Vec<(Rect, Cap)> {
      let m = &t.m;
      let w = m.w as f32;
-     let (panel, key, side, ink, shadow) = if t.dark {
-@@ -2832,56 +2837,118 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
+     let kb_w = w.min(m.dp(680.0));
+@@ -2892,56 +2897,114 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
          (Rgba::rgb(224, 226, 231), Rgba::rgb(255, 255, 255), Rgba::rgb(193, 198, 207), Rgba::rgb(0, 0, 0), Rgba::rgb(138, 141, 147))
      };
      c.fill_rect(0.0, top, w, keyboard_height(t), panel);
@@ -502,7 +526,7 @@ index e3eee32..24d149e 100644
 +    } else {
 +        (m.dp(KEYBOARD_PAD_X_DP), m.dp(KEY_GAP_X_DP), m.dp(KEY_GAP_Y_DP), m.dp(KEY_H_DP))
 +    };
-     let kw = (w - pad * 2.0 - gx * 9.0) / 10.0;
+     let kw = (kb_w - pad * 2.0 - gx * 9.0) / 10.0;
      let side_w = kw * 1.35;
      let row_top = |r: usize| top + m.dp(KEYBOARD_TOP_DP) + r as f32 * (kh + gy);
      let mut keys: Vec<(Rect, Cap)> = Vec::new();
@@ -511,7 +535,7 @@ index e3eee32..24d149e 100644
 +    let [first, second, third, fourth] = rows(layer);
      // Rows of plain keys are centred: the letters' second row sits half a
      // key in, as on any phone keyboard.
-     let centred = |n: usize, width: f32| (w - (n as f32 * width + (n as f32 - 1.0) * gx)) / 2.0;
+     let centred = |n: usize, width: f32| kb_x + (kb_w - (n as f32 * width + (n as f32 - 1.0) * gx)) / 2.0;
 -    for (r, row) in [first, second].iter().enumerate() {
 -        let n = row.chars().count();
 -        let x0 = centred(n, kw);
@@ -536,11 +560,10 @@ index e3eee32..24d149e 100644
 +            let x0 = centred(n, kw);
 +            for (k, ch) in row.chars().enumerate() {
 +                keys.push((Rect::new(x0 + k as f32 * (kw + gx), row_top(r), kw, kh), Cap::Char(ch)));
-+                corners.push(None);
 +            }
          }
      }
-     let (left, right) = (pad, w - pad - side_w);
+     let (left, right) = (kb_x + pad, kb_x + kb_w - pad - side_w);
 -    let shift = match layer {
 -        Layer::Letters | Layer::Shifted => Cap::Shift,
 -        Layer::Digits => Cap::Show(Layer::Symbols),
@@ -557,23 +580,20 @@ index e3eee32..24d149e 100644
 -    keys.push((Rect::new(right, row_top(2), side_w, kh), Cap::Backspace));
 +    let bottom = if zhuyin { 4 } else { 2 };
 +    if !zhuyin {
-+        keys.push((Rect::new(left, row_top(bottom), side_w, kh), match layer {
++        let shift = match layer {
 +            Layer::Letters | Layer::Shifted => Cap::Shift,
 +            Layer::Digits => Cap::Show(Layer::Symbols),
 +            Layer::Symbols => Cap::Show(Layer::Digits),
 +            Layer::Zhuyin => unreachable!(),
-+        }));
-+        corners.push(None);
++        };
++        keys.push((Rect::new(left, row_top(2), side_w, kh), shift));
 +        let n = third.chars().count();
 +        let room = right - gx * 2.0 - (left + side_w + gx * 2.0);
 +        let mid_w = ((room - (n as f32 - 1.0) * gx) / n as f32).min(kw * 1.4);
 +        let x0 = centred(n, mid_w);
 +        for (k, ch) in third.chars().enumerate() {
 +            keys.push((Rect::new(x0 + k as f32 * (mid_w + gx), row_top(2), mid_w, kh), Cap::Char(ch)));
-+            corners.push(None);
 +        }
-+        keys.push((Rect::new(right, row_top(bottom), side_w, kh), Cap::Backspace));
-+        corners.push(None);
 +    }
 +    // The Latin layers put their function row below the third letter row;
 +    // zhuyin's four symbol rows mean the function row is the fifth one.
@@ -588,12 +608,12 @@ index e3eee32..24d149e 100644
      let inset = m.dp(KEY_WORD_INSET_DP);
      let enter_w = (c.text_width(&f.heading, enter, m.sub_px) + inset * 2.0).clamp(kw * 2.2, kw * 3.6);
 -    let space_x = left + side_w + gx + kw + gx;
--    let space_w = w - pad - enter_w - gx - kw - gx - space_x;
+-    let space_w = kb_x + kb_w - pad - enter_w - gx - kw - gx - space_x;
 -    keys.push((Rect::new(left, row_top(3), side_w, kh), switch));
 -    keys.push((Rect::new(left + side_w + gx, row_top(3), kw, kh), Cap::Char(',')));
 -    keys.push((Rect::new(space_x, row_top(3), space_w, kh), Cap::Space));
 -    keys.push((Rect::new(space_x + space_w + gx, row_top(3), kw, kh), Cap::Char('.')));
--    keys.push((Rect::new(w - pad - enter_w, row_top(3), enter_w, kh), Cap::Enter));
+-    keys.push((Rect::new(kb_x + kb_w - pad - enter_w, row_top(3), enter_w, kh), Cap::Enter));
 +    let ime_w = kw * 0.85;
 +    let (switch_w, comma_w, er_w, back_w) = if zhuyin {
 +        (kw * 1.15, kw * 0.7, kw * 0.85, kw * 1.15)
@@ -637,7 +657,7 @@ index e3eee32..24d149e 100644
          let plain = matches!(cap, Cap::Char(_) | Cap::Space);
          let base = match cap {
              Cap::Enter => t.pal.accent,
-@@ -2899,12 +2966,16 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
+@@ -2959,12 +3022,16 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
              Cap::Char(ch) => {
                  let label = if layer == Layer::Shifted { ch.to_ascii_uppercase() } else { ch };
                  c.text_center(&f.heading, &label.to_string(), cx, cy, glyph_px, ink);
@@ -654,7 +674,7 @@ index e3eee32..24d149e 100644
              Cap::Shift => {
                  // An upward arrow, solid while the next letter is a capital.
                  let s = m.dp(9.0);
-@@ -3425,8 +3496,8 @@ mod tests {
+@@ -3485,8 +3552,8 @@ mod tests {
          let enter = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Enter).unwrap().0;
          let space = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Space).unwrap().0;
          let top = 2608.0 - keyboard_height(&t);
@@ -665,7 +685,7 @@ index e3eee32..24d149e 100644
          assert!(enter(&wide).w > enter(&plain).w && space(&wide).w < space(&plain).w);
          assert_eq!(enter(&wide).x + enter(&wide).w, enter(&plain).x + enter(&plain).w, "from the same right end");
          assert!(space(&wide).w > enter(&wide).w, "and the space bar stays the widest key");
-@@ -3454,7 +3525,7 @@ mod tests {
+@@ -3514,7 +3581,7 @@ mod tests {
              let enters =
                  [texts::page::DECRYPT, texts::wlan::CONNECT, texts::common::DONE, texts::search::SEARCH, texts::keyboard::ENTER, texts::keyboard::NEW_LINE];
              for enter in enters {
@@ -2870,3 +2890,6 @@ index 0000000..c0b65b6
 +    "}",
 +]
 +sys.stdout.write("\n".join(out) + "\n")
+-- 
+2.43.0
+

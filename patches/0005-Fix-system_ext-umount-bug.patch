@@ -1,6 +1,12 @@
-# Author:      SnowWolf725
-# Date:        2026/11/22
-# Description: Fix system_ext umount bug
+From ce83bb711abc96f749a4bc2d05c42f52dd947d1d Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Wed, 9 Dec 2026 15:56:30 +0800
+Subject: [PATCH] Fix system_ext umount bug
+
+---
+ crates/skyward-vab/src/partitions.rs | 15 ++++++++++++---
+ 1 file changed, 12 insertions(+), 3 deletions(-)
+
 diff --git a/crates/skyward-vab/src/partitions.rs b/crates/skyward-vab/src/partitions.rs
 index cf4c0fb..53f42a8 100644
 --- a/crates/skyward-vab/src/partitions.rs
@@ -34,3 +40,6 @@ index cf4c0fb..53f42a8 100644
          }
      }
      Ok(())
+-- 
+2.43.0
+

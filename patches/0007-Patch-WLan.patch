@@ -1,8 +1,33 @@
-# Author:      SorasakiHinaHusband, TvTzzz
-# Date:        2026/11/22
-# Description: Patch wlan
+From d04d41393f43789749eb928b647bbeb1aa31f4d3 Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Wed, 9 Dec 2026 16:05:18 +0800
+Subject: [PATCH] Patch WLan
+
+Author:      SorasakiHinaHusband
+
+---
+ crates/skyward-net/src/iface.rs |  4 +++
+ crates/skyward/src/main.rs      | 17 +++++++++++++
+ crates/skyward/src/wlan.rs      | 44 ++++++++++++++++++++++++++++++++-
+ 3 files changed, 64 insertions(+), 1 deletion(-)
+
+diff --git a/crates/skyward-net/src/iface.rs b/crates/skyward-net/src/iface.rs
+index b84b8ca..7a29a16 100644
+--- a/crates/skyward-net/src/iface.rs
++++ b/crates/skyward-net/src/iface.rs
+@@ -81,6 +81,10 @@ pub fn set_up(interface: &str, up: bool) -> Result<()> {
+     let fd = socket()?;
+     let mut r = request(interface)?;
+     ioctl(&fd, libc::SIOCGIFFLAGS as libc::c_int, (&mut r as *mut libc::ifreq).cast(), &format!("read how {interface} stands"))?;
++    let already = unsafe { r.ifr_ifru.ifru_flags & libc::IFF_UP as libc::c_short != 0 };
++    if up == already {
++        return Ok(());
++    }
+     unsafe {
+         if up {
+             r.ifr_ifru.ifru_flags |= libc::IFF_UP as libc::c_short;
 diff --git a/crates/skyward/src/main.rs b/crates/skyward/src/main.rs
-index 6d7a44c..9d53225 100644
+index a9a1d25..383f968 100644
 --- a/crates/skyward/src/main.rs
 +++ b/crates/skyward/src/main.rs
 @@ -559,6 +559,23 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
@@ -29,23 +54,8 @@ index 6d7a44c..9d53225 100644
      if !cfg.owners.is_empty() {
          let handed = hand_over(&cfg.owners)?;
          skyward_sys::kmsg(&format!("{handed} of the phone's own files handed to the accounts its init gives them"))?;
-diff --git a/crates/skyward-net/src/iface.rs b/crates/skyward-net/src/iface.rs
-index b84b8ca..7a29a16 100644
---- a/crates/skyward-net/src/iface.rs
-+++ b/crates/skyward-net/src/iface.rs
-@@ -81,6 +81,10 @@ pub fn set_up(interface: &str, up: bool) -> Result<()> {
-     let fd = socket()?;
-     let mut r = request(interface)?;
-     ioctl(&fd, libc::SIOCGIFFLAGS as libc::c_int, (&mut r as *mut libc::ifreq).cast(), &format!("read how {interface} stands"))?;
-+    let already = unsafe { r.ifr_ifru.ifru_flags & libc::IFF_UP as libc::c_short != 0 };
-+    if up == already {
-+        return Ok(());
-+    }
-     unsafe {
-         if up {
-             r.ifr_ifru.ifru_flags |= libc::IFF_UP as libc::c_short;
 diff --git a/crates/skyward/src/wlan.rs b/crates/skyward/src/wlan.rs
-index 734a499..fd35102 100644
+index fa5613c..6a3c2f1 100644
 --- a/crates/skyward/src/wlan.rs
 +++ b/crates/skyward/src/wlan.rs
 @@ -40,7 +40,7 @@ const WIFI: u32 = 1010;
@@ -55,9 +65,9 @@ index 734a499..fd35102 100644
 -const INTERFACE_WAIT: Duration = Duration::from_secs(20);
 +const INTERFACE_WAIT: Duration = Duration::from_secs(75);
  
- /// How long the supplicant may take to open its control socket.
- const SOCKET_WAIT: Duration = Duration::from_secs(10);
-@@ -632,6 +632,12 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
+ /// How often the interface is looked for, and asked to be taken up.
+ const INTERFACE_POLL: Duration = Duration::from_millis(100);
+@@ -635,6 +635,12 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
              skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
          }
          for w in &cfg.writes {
@@ -69,11 +79,12 @@ index 734a499..fd35102 100644
 +            }
              fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
          }
-         let until = Instant::now() + INTERFACE_WAIT;
-@@ -640,6 +646,41 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
-             thread::sleep(Duration::from_millis(100));
-         }
      }
+@@ -643,6 +649,42 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
+         ensure!(Instant::now() < until, "the driver made no {} in {} seconds", cfg.interface, INTERFACE_WAIT.as_secs());
+         thread::sleep(INTERFACE_POLL);
+     }
++
 +    if cfg.unblock {
 +        // The rfkill switches are made as the interface is, and may come a
 +        // moment after it; set_up refuses while any still blocks.
@@ -109,6 +120,9 @@ index 734a499..fd35102 100644
 +            thread::sleep(Duration::from_millis(100));
 +        }
 +    }
-     iface::set_up(&cfg.interface, true)
- }
+     // The driver makes its interface before it will take it up: on a cold
+     // start it is still handing the chip its firmware, and the open answers
+     // busy until that ends, seconds after the interface appears. Waiting
+-- 
+2.43.0
 

@@ -1,6 +1,12 @@
-# Author:      SnowWolf725
-# Date:        2026/11/22
-# Description: Modify skyward update link
+From 5431121b8b14b2b1514480422d60085d3e31369f Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Wed, 9 Dec 2026 15:49:50 +0800
+Subject: [PATCH] Modify skyward update link
+
+---
+ crates/skyward-net/src/github.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
 diff --git a/crates/skyward-net/src/github.rs b/crates/skyward-net/src/github.rs
 index ff45a89..67f1215 100644
 --- a/crates/skyward-net/src/github.rs
@@ -10,7 +16,10 @@ index ff45a89..67f1215 100644
  
  /// Where GitHub answers which release of Skyward is the newest.
 -pub const LATEST: &str = "https://api.github.com/repos/kirklin/skyward/releases/latest";
-+pub const LATEST: &str = "https://api.github.com/repos/snowwolf725/skyward_oneplus_udon_builder/releases/latest";
++pub const LATEST: &str = "https://api.github.com/repos/snowwolf725/skyward_oneplus_waffle_builder/releases/latest";
  
  /// The version of GitHub's API the answer is read as.
  const API_VERSION: &str = "2022-11-28";
+-- 
+2.43.0
+

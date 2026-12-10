@@ -1,25 +1,15 @@
-# Author:      SnowWolf725
-# Date:        2026/11/24
-# Description: Patch MTP
-diff --git a/crates/skyward-sys/src/usb.rs b/crates/skyward-sys/src/usb.rs
-index 8e9d840..546c3f5 100644
---- a/crates/skyward-sys/src/usb.rs
-+++ b/crates/skyward-sys/src/usb.rs
-@@ -28,6 +28,14 @@ pub fn set_mtp(on: bool) {
- /// Ask init for `config` and wait until it is in place. Going to "none"
- /// also waits for adbd to be gone, so its function is free.
- pub fn set(config: &str, timeout: Duration) -> Result<()> {
-+    // init starts adbd for a configuration that carries file transfer only
-+    // while this says the port may be configured at all, and a recovery
-+    // whose init never sets it waits for adbd that never comes: the pair
-+    // never binds and the port is left offering nothing. The Xiaomi builds
-+    // set it; the OnePlus Turbo 6V's does not.
-+    if config.contains("mtp") {
-+        set_prop("sys.usb.config_disable", "0")?;
-+    }
-     set_prop("sys.usb.config", config)?;
-     wait_prop("sys.usb.state", config, timeout)?;
-     if config == "none" {
+From 37e13b7293e4c47ed45e74d8ea29403f1f8ccd50 Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Wed, 9 Dec 2026 21:09:22 +0800
+Subject: [PATCH] Patch MTP
+
+---
+ crates/skyward-mtp/src/service.rs |  3 +-
+ crates/skyward-pack/src/mtp.rc    | 46 +++++++++++++++++++++++++++++--
+ crates/skyward-sys/src/usb.rs     |  8 ++++++
+ crates/skyward/src/ui.rs          |  5 +++-
+ 4 files changed, 58 insertions(+), 4 deletions(-)
+
 diff --git a/crates/skyward-mtp/src/service.rs b/crates/skyward-mtp/src/service.rs
 index 2ede4f1..038a2fa 100644
 --- a/crates/skyward-mtp/src/service.rs
@@ -101,11 +91,30 @@ index 302cfed..b5f7354 100644
 +# here: taking the gadget off the controller while adbd has its descriptors
 +# makes adbd drop sys.usb.ffs.ready, which set this very rule going again,
 +# and the port is torn down and made again without end.
+diff --git a/crates/skyward-sys/src/usb.rs b/crates/skyward-sys/src/usb.rs
+index 8e9d840..546c3f5 100644
+--- a/crates/skyward-sys/src/usb.rs
++++ b/crates/skyward-sys/src/usb.rs
+@@ -28,6 +28,14 @@ pub fn set_mtp(on: bool) {
+ /// Ask init for `config` and wait until it is in place. Going to "none"
+ /// also waits for adbd to be gone, so its function is free.
+ pub fn set(config: &str, timeout: Duration) -> Result<()> {
++    // init starts adbd for a configuration that carries file transfer only
++    // while this says the port may be configured at all, and a recovery
++    // whose init never sets it waits for adbd that never comes: the pair
++    // never binds and the port is left offering nothing. The Xiaomi builds
++    // set it; the OnePlus Turbo 6V's does not.
++    if config.contains("mtp") {
++        set_prop("sys.usb.config_disable", "0")?;
++    }
+     set_prop("sys.usb.config", config)?;
+     wait_prop("sys.usb.state", config, timeout)?;
+     if config == "none" {
 diff --git a/crates/skyward/src/ui.rs b/crates/skyward/src/ui.rs
-index 08ba944..8b95bca 100644
+index 08ba944..d7362a8 100644
 --- a/crates/skyward/src/ui.rs
 +++ b/crates/skyward/src/ui.rs
-@@ -3064,7 +3077,10 @@ impl Pages<'_> {
+@@ -3064,7 +3064,10 @@ impl Pages<'_> {
                      self.app.report(&skyward_ui::fmt::transfer_left_on(self.app.state.lang, &format!("{e:#}")), now);
                  }
              }
@@ -117,4 +126,6 @@ index 08ba944..8b95bca 100644
          }
          Ok(())
      }
+-- 
+2.43.0
 

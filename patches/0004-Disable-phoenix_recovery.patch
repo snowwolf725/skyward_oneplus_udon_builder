@@ -1,8 +1,16 @@
-# Author:      SorasakiHinaHusband
-# Date:        2026/11/22
-# Description: Disable phoenix_recovery
+From 447b9963040dcb147a6b0b708f0b9ff4308fe0be Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Wed, 9 Dec 2026 15:53:19 +0800
+Subject: [PATCH] Disable phoenix_recovery
+
+Author:      SorasakiHinaHusband
+
+---
+ crates/skyward-pack/src/main.rs | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
 diff --git a/crates/skyward-pack/src/main.rs b/crates/skyward-pack/src/main.rs
-index a4b9a90..675c52a 100644
+index 29acb88..ae7d96e 100644
 --- a/crates/skyward-pack/src/main.rs
 +++ b/crates/skyward-pack/src/main.rs
 @@ -134,6 +134,26 @@ fn main() -> Result<()> {
@@ -32,3 +40,6 @@ index a4b9a90..675c52a 100644
              let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
              skyward_config::DeviceConfig::load(&config)?;
              rd.replace(paths::RECOVERY, read(&binary)?)?;
+-- 
+2.43.0
+

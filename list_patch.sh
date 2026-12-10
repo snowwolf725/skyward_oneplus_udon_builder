@@ -1,1 +1,1 @@
-awk 'FNR==3 {print FILENAME ": " $0}' patches/*.patch
+awk 'FNR==4 {print FILENAME ": " $0}' patches/*.patch

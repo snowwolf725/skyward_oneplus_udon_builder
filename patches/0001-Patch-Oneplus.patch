@@ -1,11 +1,35 @@
-# Author:      SorasakiHinaHusband
-# Date:        2026/11/22
-# Description: Patch for OnePlus
+From 10381ab3ecdcb10ab7833ec8164d913bfc30d26e Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Wed, 9 Dec 2026 15:30:32 +0800
+Subject: [PATCH] Patch Oneplus
+
+Author:      SorasakiHinaHusband
+
+---
+ crates/skyward-config/src/lib.rs      | 39 +++++++++++++++++
+ crates/skyward-crypto/src/data.rs     |  9 +++-
+ crates/skyward-modules/src/lib.rs     | 61 +++++++++++++++++++++------
+ crates/skyward-programs/src/phone.rs  | 11 ++++-
+ crates/skyward-programs/src/script.rs | 20 +++++++++
+ crates/skyward-programs/src/secure.rs | 10 ++++-
+ crates/skyward-ui/src/app/act.rs      |  4 ++
+ crates/skyward-ui/src/app/input.rs    |  5 +++
+ crates/skyward-ui/src/app/mod.rs      |  2 +
+ crates/skyward-ui/src/app/prefs.rs    |  2 +
+ crates/skyward-ui/src/app/state.rs    |  7 +++
+ crates/skyward-ui/src/settings.rs     |  4 ++
+ crates/skyward-ui/src/surface.rs      | 56 ++++++++++++++++++------
+ crates/skyward/src/haptics.rs         | 16 ++++++-
+ crates/skyward/src/input.rs           | 54 ++++++++++++++++++++----
+ crates/skyward/src/main.rs            | 20 ++++++---
+ crates/skyward/src/ui.rs              | 37 +++++++++++-----
+ 17 files changed, 302 insertions(+), 55 deletions(-)
+
 diff --git a/crates/skyward-config/src/lib.rs b/crates/skyward-config/src/lib.rs
-index c5eda3d..33aaebd 100644
+index 34f62d0..03032de 100644
 --- a/crates/skyward-config/src/lib.rs
 +++ b/crates/skyward-config/src/lib.rs
-@@ -126,6 +126,11 @@ pub struct Wlan {
+@@ -131,6 +131,11 @@ pub struct Wlan {
      /// which the directory takes only from a program the running system
      /// describes.
      pub service: String,
@@ -17,7 +41,7 @@ index c5eda3d..33aaebd 100644
      /// The page the stock system asks over plain HTTP to tell whether a
      /// network reaches the internet, which answers 204 with nothing.
      pub probe: String,
-@@ -221,6 +226,11 @@ pub struct Haptics {
+@@ -234,6 +239,11 @@ pub struct Haptics {
      /// The file the driver says the motor's resonant frequency in, in
      /// tenths of a hertz whatever its label.
      pub resonance: String,
@@ -29,7 +53,7 @@ index c5eda3d..33aaebd 100644
      pub strength: Strength,
      /// Whether the strength goes into the samples made, each made that
      /// share of itself and played at the driver's full magnitude, on
-@@ -284,6 +294,17 @@ pub struct Device {
+@@ -306,6 +316,17 @@ pub struct Device {
      /// System property that carries the vendor OS version.
      #[serde(default = "default_os_version_prop")]
      pub os_version_prop: String,
@@ -47,7 +71,7 @@ index c5eda3d..33aaebd 100644
  }
  
  #[derive(Debug, Clone, Default, Deserialize)]
-@@ -301,6 +322,10 @@ pub struct Display {
+@@ -323,6 +344,10 @@ pub struct Display {
      /// sliding over another rounds its leading corners to it.
      #[serde(default)]
      pub corner_radius: u32,
@@ -58,7 +82,7 @@ index c5eda3d..33aaebd 100644
  }
  
  #[derive(Debug, Clone, Deserialize)]
-@@ -330,6 +355,17 @@ pub struct Touch {
+@@ -352,6 +377,17 @@ pub struct Touch {
      /// step of starting the controller.
      #[serde(default)]
      pub writes: Vec<Write>,
@@ -76,10 +100,10 @@ index c5eda3d..33aaebd 100644
  }
  
  /// Partitions as the phone itself mounts them.
-@@ -554,6 +590,9 @@ impl DeviceConfig {
+@@ -576,6 +612,9 @@ impl DeviceConfig {
          if let Some(haptics) = &cfg.haptics {
              let file = &haptics.resonance;
-             ensure!(Path::new(file).is_absolute(), "[haptics] resonance: {file} is not an absolute path");
+             ensure!(from_the_top(Path::new(file)), "[haptics] resonance: {file} is not an absolute path");
 +            if let Some(period) = &haptics.period {
 +                ensure!(Path::new(period).is_absolute(), "[haptics] period: {period} is not an absolute path");
 +            }
@@ -288,7 +312,7 @@ index 22f6b81..c7bb1eb 100644
                  let quoted = word.get_or_insert_with(String::new);
                  loop {
 diff --git a/crates/skyward-programs/src/secure.rs b/crates/skyward-programs/src/secure.rs
-index 7c2b8e6..16e6eed 100644
+index 7c2b8e6..ef5916c 100644
 --- a/crates/skyward-programs/src/secure.rs
 +++ b/crates/skyward-programs/src/secure.rs
 @@ -45,6 +45,8 @@ enum Through {
@@ -326,10 +350,10 @@ index 7c2b8e6..16e6eed 100644
              let own = phone
                  .services
 diff --git a/crates/skyward-ui/src/app/act.rs b/crates/skyward-ui/src/app/act.rs
-index ab776c0..02b8bb6 100644
+index a74025a..46fc8a2 100644
 --- a/crates/skyward-ui/src/app/act.rs
 +++ b/crates/skyward-ui/src/app/act.rs
-@@ -68,6 +68,7 @@ impl App {
+@@ -76,6 +76,7 @@ impl App {
                      Switch::Signature => &mut self.state.check_signature,
                      Switch::KeepRecovery => &mut self.state.keep_recovery,
                      Switch::ShowPassword => &mut self.state.show_password,
@@ -337,7 +361,7 @@ index ab776c0..02b8bb6 100644
                      Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
                  };
                  *on = !*on;
-@@ -76,6 +77,9 @@ impl App {
+@@ -84,6 +85,9 @@ impl App {
                  if switch == Switch::FileTransfer {
                      return vec![Effect::FileTransfer(now_on)];
                  }
@@ -348,10 +372,10 @@ index ab776c0..02b8bb6 100644
              Action::MountToggle(i) => {
                  if self.state.mount_failure.take().is_some() {
 diff --git a/crates/skyward-ui/src/app/input.rs b/crates/skyward-ui/src/app/input.rs
-index 66d7f07..ccc522a 100644
+index fc2663d..fa079f0 100644
 --- a/crates/skyward-ui/src/app/input.rs
 +++ b/crates/skyward-ui/src/app/input.rs
-@@ -207,6 +207,11 @@ impl App {
+@@ -236,6 +236,11 @@ impl App {
                      if let Some(p) = &mut self.row_press {
                          p.lift(now);
                      }
@@ -364,10 +388,10 @@ index 66d7f07..ccc522a 100644
                  }
                  Drag::Press { x, y, action: None, .. } if self.screen() == Screen::Editor => self.place_caret(f, x, y + scroll),
 diff --git a/crates/skyward-ui/src/app/mod.rs b/crates/skyward-ui/src/app/mod.rs
-index 5aa0adf..e11bd4d 100644
+index cd95ff7..86de679 100644
 --- a/crates/skyward-ui/src/app/mod.rs
 +++ b/crates/skyward-ui/src/app/mod.rs
-@@ -433,6 +433,8 @@ pub enum Effect {
+@@ -434,6 +434,8 @@ pub enum Effect {
      Screenshot { storage: bool },
      /// Offer internal storage to a computer over USB, or stop.
      FileTransfer(bool),
@@ -377,7 +401,7 @@ index 5aa0adf..e11bd4d 100644
      Sideload,
      /// Start installing the file at this path from the top of a place,
 diff --git a/crates/skyward-ui/src/app/prefs.rs b/crates/skyward-ui/src/app/prefs.rs
-index 2892995..a67067b 100644
+index c5ae805..12cfb53 100644
 --- a/crates/skyward-ui/src/app/prefs.rs
 +++ b/crates/skyward-ui/src/app/prefs.rs
 @@ -31,6 +31,8 @@ pub enum Switch {
@@ -683,7 +707,7 @@ index 4a9d65c..2cfc81d 100644
                      fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
                      skyward_sys::kmsg(&format!("wrote {} to {} for the touchscreen", w.value, w.path))?;
 diff --git a/crates/skyward/src/main.rs b/crates/skyward/src/main.rs
-index 3415161..6d7a44c 100644
+index 81bd240..a9a1d25 100644
 --- a/crates/skyward/src/main.rs
 +++ b/crates/skyward/src/main.rs
 @@ -251,6 +251,7 @@ fn main() -> Result<()> {
@@ -694,7 +718,7 @@ index 3415161..6d7a44c 100644
              skyward_sys::power(p)
          }
          Cmd::Bcb => {
-@@ -758,12 +759,13 @@ fn recovery() -> Result<()> {
+@@ -777,12 +778,13 @@ fn recovery() -> Result<()> {
          std::fs::set_permissions(skyward_sys::RUN, std::fs::Permissions::from_mode(0o755))
              .with_context(|| format!("open {} to the recovery's other users", skyward_sys::RUN))?;
          skyward_sys::keep_log(Path::new(skyward_sys::LOG))?;
@@ -713,7 +737,7 @@ index 3415161..6d7a44c 100644
          let misc = bcb::misc();
          let message = bcb::read(&misc)?;
          let request = message.request();
-@@ -771,6 +773,14 @@ fn recovery() -> Result<()> {
+@@ -790,6 +792,14 @@ fn recovery() -> Result<()> {
              bcb::clear(&misc)?;
          }
          let cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
@@ -828,4 +852,6 @@ index 06374c8..08ba944 100644
              Effect::Reboot(target) => {
                  self.done_with_request()?;
                  power(target)?
- 
+-- 
+2.43.0
+

@@ -1,11 +1,17 @@
-# Author:      SnowWolf725
-# Date:        2026/11/22
-# Description: Fix device name miss match
+From d5077bc615b41aa2b839cb35f0e676e5200a42a5 Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Wed, 9 Dec 2026 15:46:35 +0800
+Subject: [PATCH] Fix device name miss match
+
+---
+ crates/skyward-install/src/package.rs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
 diff --git a/crates/skyward-install/src/package.rs b/crates/skyward-install/src/package.rs
-index fbccf61..b79caaf 100644
+index f1b9314..3754737 100644
 --- a/crates/skyward-install/src/package.rs
 +++ b/crates/skyward-install/src/package.rs
-@@ -147,7 +147,9 @@ pub fn check(update: &Update, phone: &Phone) -> Result<(), Refusal> {
+@@ -149,7 +149,9 @@ pub fn check(update: &Update, phone: &Phone) -> Result<(), Refusal> {
          return Err(Refusal::NotAb(kind.to_string()));
      }
      let devices = m.get("pre-device").unwrap_or_default();
@@ -16,3 +22,6 @@ index fbccf61..b79caaf 100644
          return Err(Refusal::OtherDevice(devices.to_string()));
      }
      if let Some(serials) = m.get("serialno")
+-- 
+2.43.0
+

@@ -1,6 +1,14 @@
-# Author:      SorasakiHinaHusband
-# Date:        2026/11/22
-# Description: Patch prop file search path for Oplus
+From 7ef5a1e30bee962e9c488f7f921377cec3d38b3e Mon Sep 17 00:00:00 2001
+From: SnowWolf725 <snowwolf725@gmail.com>
+Date: Wed, 9 Dec 2026 16:02:40 +0800
+Subject: [PATCH] Patch prop file search path for Oplus
+
+Author:      SorasakiHinaHusband
+
+---
+ crates/skyward-info/src/lib.rs | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
 diff --git a/crates/skyward-info/src/lib.rs b/crates/skyward-info/src/lib.rs
 index 59993e5..d0452a9 100644
 --- a/crates/skyward-info/src/lib.rs
@@ -27,3 +35,6 @@ index 59993e5..d0452a9 100644
          };
          for f in files {
              let path = m.mount_point.join(f);
+-- 
+2.43.0
+
