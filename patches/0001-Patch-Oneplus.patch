@@ -1,32 +1,26 @@
-From 10381ab3ecdcb10ab7833ec8164d913bfc30d26e Mon Sep 17 00:00:00 2001
+From e84bffd6b563d1f057ed6d434f40a4a633f0047d Mon Sep 17 00:00:00 2001
 From: SnowWolf725 <snowwolf725@gmail.com>
 Date: Wed, 9 Dec 2026 15:30:32 +0800
-Subject: [PATCH] Patch Oneplus
+Subject: [PATCH 01/11] Patch Oneplus
 
 Author:      SorasakiHinaHusband
-
 ---
- crates/skyward-config/src/lib.rs      | 39 +++++++++++++++++
+ crates/skyward-config/src/lib.rs      | 35 +++++++++++++++
  crates/skyward-crypto/src/data.rs     |  9 +++-
  crates/skyward-modules/src/lib.rs     | 61 +++++++++++++++++++++------
  crates/skyward-programs/src/phone.rs  | 11 ++++-
  crates/skyward-programs/src/script.rs | 20 +++++++++
  crates/skyward-programs/src/secure.rs | 10 ++++-
- crates/skyward-ui/src/app/act.rs      |  4 ++
  crates/skyward-ui/src/app/input.rs    |  5 +++
- crates/skyward-ui/src/app/mod.rs      |  2 +
- crates/skyward-ui/src/app/prefs.rs    |  2 +
- crates/skyward-ui/src/app/state.rs    |  7 +++
- crates/skyward-ui/src/settings.rs     |  4 ++
- crates/skyward-ui/src/surface.rs      | 56 ++++++++++++++++++------
+ crates/skyward-ui/src/surface.rs      | 21 +++++++--
  crates/skyward/src/haptics.rs         | 16 ++++++-
- crates/skyward/src/input.rs           | 54 ++++++++++++++++++++----
- crates/skyward/src/main.rs            | 20 ++++++---
- crates/skyward/src/ui.rs              | 37 +++++++++++-----
- 17 files changed, 302 insertions(+), 55 deletions(-)
+ crates/skyward/src/input.rs           | 46 +++++++++++++++++---
+ crates/skyward/src/main.rs            | 27 +++++++++---
+ crates/skyward/src/ui.rs              | 21 +++++----
+ 12 files changed, 239 insertions(+), 43 deletions(-)
 
 diff --git a/crates/skyward-config/src/lib.rs b/crates/skyward-config/src/lib.rs
-index 34f62d0..03032de 100644
+index 34f62d0..17e699b 100644
 --- a/crates/skyward-config/src/lib.rs
 +++ b/crates/skyward-config/src/lib.rs
 @@ -131,6 +131,11 @@ pub struct Wlan {
@@ -71,18 +65,7 @@ index 34f62d0..03032de 100644
  }
  
  #[derive(Debug, Clone, Default, Deserialize)]
-@@ -323,6 +344,10 @@ pub struct Display {
-     /// sliding over another rounds its leading corners to it.
-     #[serde(default)]
-     pub corner_radius: u32,
-+    /// Whether the settings offer to lay the pages out the other way round,
-+    /// for a panel whose touch grid matches its own orientation.
-+    #[serde(default)]
-+    pub orientation_switch: bool,
- }
- 
- #[derive(Debug, Clone, Deserialize)]
-@@ -352,6 +377,17 @@ pub struct Touch {
+@@ -352,6 +373,17 @@ pub struct Touch {
      /// step of starting the controller.
      #[serde(default)]
      pub writes: Vec<Write>,
@@ -100,7 +83,7 @@ index 34f62d0..03032de 100644
  }
  
  /// Partitions as the phone itself mounts them.
-@@ -576,6 +612,9 @@ impl DeviceConfig {
+@@ -576,6 +608,9 @@ impl DeviceConfig {
          if let Some(haptics) = &cfg.haptics {
              let file = &haptics.resonance;
              ensure!(from_the_top(Path::new(file)), "[haptics] resonance: {file} is not an absolute path");
@@ -111,7 +94,7 @@ index 34f62d0..03032de 100644
              ensure!(
                  0.0 < lightest && lightest < strongest && strongest <= 1.0,
 diff --git a/crates/skyward-crypto/src/data.rs b/crates/skyward-crypto/src/data.rs
-index 6bbdd1c..1668339 100644
+index 9ef0976..74ecc60 100644
 --- a/crates/skyward-crypto/src/data.rs
 +++ b/crates/skyward-crypto/src/data.rs
 @@ -174,11 +174,16 @@ fn show_owner_storage() -> Result<()> {
@@ -349,134 +332,33 @@ index 7c2b8e6..ef5916c 100644
          Through::Own(interface) => {
              let own = phone
                  .services
-diff --git a/crates/skyward-ui/src/app/act.rs b/crates/skyward-ui/src/app/act.rs
-index a74025a..46fc8a2 100644
---- a/crates/skyward-ui/src/app/act.rs
-+++ b/crates/skyward-ui/src/app/act.rs
-@@ -76,6 +76,7 @@ impl App {
-                     Switch::Signature => &mut self.state.check_signature,
-                     Switch::KeepRecovery => &mut self.state.keep_recovery,
-                     Switch::ShowPassword => &mut self.state.show_password,
-+                    Switch::Portrait => &mut self.state.portrait,
-                     Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
-                 };
-                 *on = !*on;
-@@ -84,6 +85,9 @@ impl App {
-                 if switch == Switch::FileTransfer {
-                     return vec![Effect::FileTransfer(now_on)];
-                 }
-+                if switch == Switch::Portrait {
-+                    return vec![Effect::Orientation(now_on)];
-+                }
-             }
-             Action::MountToggle(i) => {
-                 if self.state.mount_failure.take().is_some() {
 diff --git a/crates/skyward-ui/src/app/input.rs b/crates/skyward-ui/src/app/input.rs
-index fc2663d..fa079f0 100644
+index 43d1474..cfa72b6 100644
 --- a/crates/skyward-ui/src/app/input.rs
 +++ b/crates/skyward-ui/src/app/input.rs
-@@ -236,6 +236,11 @@ impl App {
-                     if let Some(p) = &mut self.row_press {
+@@ -354,6 +354,11 @@ impl App {
                          p.lift(now);
                      }
+                     let field = self.field.take();
 +                    // Every tap answers with the motor when touch vibration
 +                    // is on, as the phone's own system does.
 +                    if self.state.vibrate {
 +                        fx.push(Effect::Haptic);
 +                    }
                      fx.extend(self.act(a, now));
-                 }
-                 Drag::Press { x, y, action: None, .. } if self.screen() == Screen::Editor => self.place_caret(f, x, y + scroll),
-diff --git a/crates/skyward-ui/src/app/mod.rs b/crates/skyward-ui/src/app/mod.rs
-index cd95ff7..86de679 100644
---- a/crates/skyward-ui/src/app/mod.rs
-+++ b/crates/skyward-ui/src/app/mod.rs
-@@ -434,6 +434,8 @@ pub enum Effect {
-     Screenshot { storage: bool },
-     /// Offer internal storage to a computer over USB, or stop.
-     FileTransfer(bool),
-+    /// Lay the pages out portrait, or landscape, from the next start.
-+    Orientation(bool),
-     /// Start receiving a package over USB.
-     Sideload,
-     /// Start installing the file at this path from the top of a place,
-diff --git a/crates/skyward-ui/src/app/prefs.rs b/crates/skyward-ui/src/app/prefs.rs
-index c5ae805..12cfb53 100644
---- a/crates/skyward-ui/src/app/prefs.rs
-+++ b/crates/skyward-ui/src/app/prefs.rs
-@@ -31,6 +31,8 @@ pub enum Switch {
-     Wlan,
-     /// Show the password typed rather than a dot for each character.
-     ShowPassword,
-+    /// Lay the pages out portrait instead of the display's own landscape.
-+    Portrait,
-     /// Keep the time zone the installed system is set to.
-     SystemTimeZone,
- }
-diff --git a/crates/skyward-ui/src/app/state.rs b/crates/skyward-ui/src/app/state.rs
-index 71677b7..9e752bb 100644
---- a/crates/skyward-ui/src/app/state.rs
-+++ b/crates/skyward-ui/src/app/state.rs
-@@ -32,6 +32,11 @@ pub struct State {
-     /// pages tell how far each zone is from UTC.
-     pub now: i64,
-     pub vibrate: bool,
-+    /// The pages are laid out with the long edge down, as a tablet held
-+    /// upright, instead of the display's own landscape mode.
-+    pub portrait: bool,
-+    /// The settings offer the portrait layout on this panel.
-+    pub orientation_switch: bool,
-     /// How strongly the motor taps, from 0 at the slider's left end to 1
-     /// at its right.
-     pub vibration: f32,
-@@ -209,6 +214,8 @@ impl Default for State {
-             system_zone: None,
-             now: 0,
-             vibrate: true,
-+            portrait: false,
-+            orientation_switch: false,
-             vibration: SLIDER_START,
-             file_transfer: true,
-             reboot: 0,
-diff --git a/crates/skyward-ui/src/settings.rs b/crates/skyward-ui/src/settings.rs
-index f5edb27..c403fc9 100644
---- a/crates/skyward-ui/src/settings.rs
-+++ b/crates/skyward-ui/src/settings.rs
-@@ -51,6 +51,8 @@ pub struct Settings {
-     /// opens.
-     pub system_time_zone: Option<String>,
-     pub vibrate: bool,
-+    /// The pages are laid out portrait, with the long edge down.
-+    pub portrait: bool,
-     /// The vibration slider's place, from 0 at its left end to 1.
-     pub vibration: f32,
-     /// A computer connected over USB is offered internal storage.
-@@ -132,6 +134,7 @@ impl Settings {
-             time_zone: TIME_ZONES[state.time_zone].tz.to_string(),
-             system_time_zone: state.system_zone.as_ref().map(|zone| zone.name.clone()),
-             vibrate: state.vibrate,
-+            portrait: state.portrait,
-             vibration: state.vibration,
-             file_transfer: state.file_transfer,
-             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
-@@ -178,6 +181,7 @@ impl Settings {
-             state.language_chosen = true;
-         }
-         state.dark = self.dark;
-+        state.portrait = self.portrait;
-         if (0.0..=1.0).contains(&self.brightness) {
-             state.brightness = self.brightness;
-         }
+                     // A tap on a field also puts its cursor where the
+                     // finger was.
 diff --git a/crates/skyward-ui/src/surface.rs b/crates/skyward-ui/src/surface.rs
-index ab27c29..c49e8a8 100644
+index ab27c29..3935763 100644
 --- a/crates/skyward-ui/src/surface.rs
 +++ b/crates/skyward-ui/src/surface.rs
-@@ -57,6 +57,18 @@ impl SdeMode {
+@@ -57,6 +57,19 @@ impl SdeMode {
      }
  }
  
 +/// A mode's refresh rate: what the kernel computes, or the number the
 +/// mode's name ends in when the kernel gives none, as some Qualcomm modes do.
++#[cfg(target_os = "android")]
 +fn refresh(mode: &drm::control::Mode) -> u32 {
 +    let told = mode.vrefresh();
 +    if told > 0 {
@@ -490,7 +372,7 @@ index ab27c29..c49e8a8 100644
  /// Sub-pixel rendering by the display processor. A panel that shows two of
  /// the three colours at each pixel, and leaves the rendering for that to the
  /// display processor, names its layout as spr_pack_type in the connector's
-@@ -541,7 +553,7 @@ pub mod kms {
+@@ -541,7 +554,7 @@ pub mod kms {
                  .iter()
                  .filter(|m| m.size() == preferred.size())
                  .rev()
@@ -499,7 +381,7 @@ index ab27c29..c49e8a8 100644
                  .expect("the preferred mode itself has the preferred size");
              let (w, h) = (mode.size().0 as u32, mode.size().1 as u32);
  
-@@ -709,7 +721,7 @@ pub mod kms {
+@@ -709,7 +722,7 @@ pub mod kms {
              // The panel comes up in its preferred mode, then switches to the
              // fastest, as `to_fastest` says why.
              commit(&card, req, AtomicCommitFlags::ALLOW_MODESET).context("set the panel mode")?;
@@ -508,7 +390,7 @@ index ab27c29..c49e8a8 100644
  
              let ids: Vec<u32> = planes.iter().map(|p| u32::from(p.0)).collect();
              let summary = format!(
-@@ -717,7 +729,7 @@ pub mod kms {
+@@ -717,7 +730,7 @@ pub mod kms {
                  conn.interface(),
                  u32::from(conn.handle()),
                  mode.name(),
@@ -517,57 +399,16 @@ index ab27c29..c49e8a8 100644
                  u32::from(crtc),
                  fourcc,
                  spr.as_ref().map(|(_, _, name)| format!(", sub-pixel rendering through {name}")).unwrap_or_default()
-@@ -856,22 +868,40 @@ pub mod kms {
-         /// A display turned off comes on again with the frame, in the
-         /// panel's preferred mode, as it first came up.
-         fn present(&mut self, canvas: &Canvas) -> Result<()> {
--            if (canvas.w, canvas.h) != (self.w, self.h) {
-+            let rotated = (canvas.w, canvas.h) == (self.h, self.w) && (self.w, self.h) != (self.h, self.w);
-+            if !rotated && (canvas.w, canvas.h) != (self.w, self.h) {
-                 return Err(anyhow!("canvas {}x{} does not match the display {}x{}", canvas.w, canvas.h, self.w, self.h));
-             }
+@@ -862,8 +875,8 @@ pub mod kms {
              let order = self.order;
              let buf = &self.bufs[self.back];
              let pitch = buffer::Buffer::pitch(&buf.db) as usize;
 -            let row = self.w as usize * 4;
              let dst = unsafe { std::slice::from_raw_parts_mut(buf.map, buf.len) };
--            for y in 0..self.h as usize {
--                let src = &canvas.data[y * row..(y + 1) * row];
--                let out = &mut dst[y * pitch..y * pitch + row];
--                match order {
--                    Order::Rgba => out.copy_from_slice(src),
--                    Order::Bgra => {
--                        for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
--                            *o = [s[2], s[1], s[0], s[3]];
-+            if rotated {
-+                // The pages are laid out portrait while the display's mode is
-+                // landscape (or the other way round). Turn the frame a
-+                // quarter counter-clockwise into the buffer.
-+                let (lw, lh) = (canvas.w as usize, canvas.h as usize);
-+                for y in 0..lh {
-+                    for x in 0..lw {
-+                        let s = &canvas.data[(y * lw + x) * 4..(y * lw + x) * 4 + 4];
-+                        let o = (lw - 1 - x) * pitch + y * 4;
-+                        dst[o..o + 4].copy_from_slice(&match order {
-+                            Order::Rgba => [s[0], s[1], s[2], s[3]],
-+                            Order::Bgra => [s[2], s[1], s[0], s[3]],
-+                        });
-+                    }
-+                }
-+            } else {
-+                let row = self.w as usize * 4;
-+                for y in 0..self.h as usize {
-+                    let src = &canvas.data[y * row..(y + 1) * row];
-+                    let out = &mut dst[y * pitch..y * pitch + row];
-+                    match order {
-+                        Order::Rgba => out.copy_from_slice(src),
-+                        Order::Bgra => {
-+                            for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
-+                                *o = [s[2], s[1], s[0], s[3]];
-+                            }
-                         }
-                     }
-                 }
++            let row = self.w as usize * 4;
+             for y in 0..self.h as usize {
+                 let src = &canvas.data[y * row..(y + 1) * row];
+                 let out = &mut dst[y * pitch..y * pitch + row];
 diff --git a/crates/skyward/src/haptics.rs b/crates/skyward/src/haptics.rs
 index 43e241f..d35da11 100644
 --- a/crates/skyward/src/haptics.rs
@@ -596,13 +437,13 @@ index 43e241f..d35da11 100644
              Some(id) => {
                  eprintln!("haptics {}: clicks with waveform {id}, ticks made for a motor swinging at {hz} Hz", path.display());
 diff --git a/crates/skyward/src/input.rs b/crates/skyward/src/input.rs
-index 4a9d65c..2cfc81d 100644
+index 879ca71..ec7ffdd 100644
 --- a/crates/skyward/src/input.rs
 +++ b/crates/skyward/src/input.rs
-@@ -79,13 +79,16 @@ struct Panel {
-     was_down: bool,
-     raw: (i32, i32),
-     moved: bool,
+@@ -76,13 +76,16 @@ struct Panel {
+     x_range: (i32, i32),
+     y_range: (i32, i32),
+     slots: Slots,
 +    swap_xy: bool,
 +    invert_x: bool,
 +    invert_y: bool,
@@ -617,23 +458,17 @@ index 4a9d65c..2cfc81d 100644
          let mut x_range = None;
          let mut y_range = None;
          let mut slots = 1;
-@@ -108,8 +111,22 @@ impl Panel {
+@@ -105,7 +108,17 @@ impl Panel {
              return Err(io::Error::last_os_error()).context("stamp touch events with the monotonic clock");
          }
          set_nonblocking(dev.as_raw_fd()).context("make touch non-blocking")?;
--        let mut panel =
--            Panel { dev, path, x_range, y_range, slots, slot: 0, down: false, was_down: false, raw: (0, 0), moved: false, dropped: false };
+-        let mut panel = Panel { dev, path, x_range, y_range, slots: Slots::new(slots), dropped: false };
 +        let mut panel = Panel {
 +            dev,
 +            path,
 +            x_range,
 +            y_range,
-+            slots,
-+            slot: 0,
-+            down: false,
-+            was_down: false,
-+            raw: (0, 0),
-+            moved: false,
++            slots: Slots::new(slots),
 +            swap_xy,
 +            invert_x,
 +            invert_y,
@@ -642,62 +477,60 @@ index 4a9d65c..2cfc81d 100644
          // The kernel drops a position equal to the one a slot already holds,
          // so a touch landing where the last one lifted carries no position;
          // start from what the panel holds now.
-@@ -147,8 +164,18 @@ impl Panel {
-                     let time = e.as_ref().time;
+@@ -143,7 +156,22 @@ impl Panel {
                      let at = time.tv_sec as u64 * 1000 + time.tv_usec as u64 / 1000;
                      let span = |r: (i32, i32)| (r.1 - r.0).max(1) as f32;
--                    let x = (self.raw.0 - self.x_range.0) as f32 / span(self.x_range) * w;
--                    let y = (self.raw.1 - self.y_range.0) as f32 / span(self.y_range) * h;
-+                    let (raw_x, raw_y, x_range, y_range) = match self.swap_xy {
-+                        true => (self.raw.1, self.raw.0, self.y_range, self.x_range),
-+                        false => (self.raw.0, self.raw.1, self.x_range, self.y_range),
+                     let (x_range, y_range) = (self.x_range, self.y_range);
+-                    let place = |x: i32, y: i32| ((x - x_range.0) as f32 / span(x_range) * w, (y - y_range.0) as f32 / span(y_range) * h);
++                    let (swap_xy, invert_x, invert_y) = (self.swap_xy, self.invert_x, self.invert_y);
++                    let place = |x: i32, y: i32| {
++                        let (raw_x, raw_y, x_range, y_range) = match swap_xy {
++                            true => (y, x, y_range, x_range),
++                            false => (x, y, x_range, y_range),
++                        };
++                        let mut px = (raw_x - x_range.0) as f32 / span(x_range) * w;
++                        let mut py = (raw_y - y_range.0) as f32 / span(y_range) * h;
++                        if invert_x {
++                            px = w - px;
++                        }
++                        if invert_y {
++                            py = h - py;
++                        }
++                        (px, py)
 +                    };
-+                    let mut x = (raw_x - x_range.0) as f32 / span(x_range) * w;
-+                    let mut y = (raw_y - y_range.0) as f32 / span(y_range) * h;
-+                    if self.invert_x {
-+                        x = w - x;
-+                    }
-+                    if self.invert_y {
-+                        y = h - y;
-+                    }
-                     match (self.was_down, self.down) {
-                         (false, true) => out.push(Event::Touch(Touch::Down(x, y), at)),
-                         (true, true) if self.moved => out.push(Event::Touch(Touch::Move(x, y), at)),
-@@ -189,12 +216,17 @@ pub struct Inputs {
+                     out.extend(self.slots.report(place).into_iter().map(|touch| Event::Touch(touch, at)));
+                 }
+                 _ if self.dropped => {}
+@@ -171,12 +199,15 @@ pub struct Inputs {
      seen: HashSet<PathBuf>,
      /// What the touchscreen is told each time its panel is taken in.
      touch_writes: Vec<Write>,
 +    swap_xy: bool,
 +    invert_x: bool,
 +    invert_y: bool,
-+    #[allow(dead_code)]
-+    portrait: bool,
      w: f32,
      h: f32,
  }
  
  impl Inputs {
 -    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>) -> Result<Self> {
-+    pub fn open(w: u32, h: u32, touch: &skyward_config::Touch, portrait: bool) -> Result<Self> {
++    pub fn open(w: u32, h: u32, touch: &skyward_config::Touch) -> Result<Self> {
          let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
          if fd < 0 {
              return Err(io::Error::last_os_error()).context("create inotify instance");
-@@ -214,7 +246,13 @@ impl Inputs {
+@@ -196,7 +227,10 @@ impl Inputs {
              panel: None,
              buttons: Vec::new(),
              seen: HashSet::new(),
 -            touch_writes,
 +            touch_writes: touch.writes.clone(),
-+            // A portrait layout has the same axes as the touch grid; the
-+            // landscape transform is only for the display's own mode.
-+            swap_xy: !portrait && touch.swap_xy,
-+            invert_x: !portrait && touch.invert_x,
-+            invert_y: !portrait && touch.invert_y,
-+            portrait,
++            swap_xy: touch.swap_xy,
++            invert_x: touch.invert_x,
++            invert_y: touch.invert_y,
              w: w as f32,
              h: h as f32,
          };
-@@ -242,7 +280,7 @@ impl Inputs {
+@@ -224,7 +258,7 @@ impl Inputs {
              eprintln!("input {}: {:?} direct={direct} multitouch={mt} keys={keys}", path.display(), dev.name().unwrap_or("?"));
              if direct && mt && self.panel.is_none() {
                  self.wakeful.add(dev.as_raw_fd())?;
@@ -707,37 +540,44 @@ index 4a9d65c..2cfc81d 100644
                      fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
                      skyward_sys::kmsg(&format!("wrote {} to {} for the touchscreen", w.value, w.path))?;
 diff --git a/crates/skyward/src/main.rs b/crates/skyward/src/main.rs
-index 81bd240..a9a1d25 100644
+index ac8f652..40d462e 100644
 --- a/crates/skyward/src/main.rs
 +++ b/crates/skyward/src/main.rs
-@@ -251,6 +251,7 @@ fn main() -> Result<()> {
+@@ -253,6 +253,8 @@ fn main() -> Result<()> {
          Cmd::Recovery => recovery(),
          Cmd::Reboot { target } => {
              let p = Power::parse(&target).ok_or_else(|| anyhow!("unknown target {target:?}"))?;
++            #[cfg(target_os = "android")]
 +            let _ = skyward_crypto::data::close();
              skyward_sys::power(p)
          }
          Cmd::Bcb => {
-@@ -777,12 +778,13 @@ fn recovery() -> Result<()> {
-         std::fs::set_permissions(skyward_sys::RUN, std::fs::Permissions::from_mode(0o755))
-             .with_context(|| format!("open {} to the recovery's other users", skyward_sys::RUN))?;
-         skyward_sys::keep_log(Path::new(skyward_sys::LOG))?;
+@@ -790,13 +792,18 @@ fn recovery() -> Result<()> {
+         #[cfg(target_os = "android")]
+         skyward_sys::usb::set_adb(kept.adb());
+         let rest = skyward_sys::usb::resting();
 -        // A recovery that ended with a function of its own in the port took
 -        // the port with it; going through "none" takes that function off.
--        if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != "adb") {
+-        if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != rest) {
 -            skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
-+        // Ask for adb without taking the port down first: some phones'
-+        // USB setups do not come back from "none" inside a recovery. A
-+        // port that does not take it is left as init set it up, and the
-+        // recovery still runs.
-+        if let Err(e) = skyward_sys::usb::set("adb", std::time::Duration::from_secs(5)) {
-+            skyward_sys::kmsg(&format!("the port did not take adb at once: {e:#}"))?;
+-        }
++        // Ask for the resting configuration without taking the port down
++        // through "none" first: some phones' USB setups do not come back
++        // from "none" inside a recovery. A port that does not take it is
++        // left as init set it up, and the recovery still runs.
+         if rest != "none" {
+-            skyward_sys::set_prop("sys.usb.config", rest)?;
++            if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != rest)
++                && let Err(e) = skyward_sys::usb::set(rest, std::time::Duration::from_secs(5))
++            {
++                skyward_sys::kmsg(&format!("the port did not take {rest} at once: {e:#}"))?;
++            }
++        } else if skyward_sys::prop("sys.usb.state").is_some_and(|s| s != rest) {
++            skyward_sys::usb::set("none", std::time::Duration::from_secs(5))?;
          }
--        skyward_sys::set_prop("sys.usb.config", "adb")?;
          let misc = bcb::misc();
          let message = bcb::read(&misc)?;
-         let request = message.request();
-@@ -790,6 +792,14 @@ fn recovery() -> Result<()> {
+@@ -805,6 +812,14 @@ fn recovery() -> Result<()> {
              bcb::clear(&misc)?;
          }
          let cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
@@ -753,10 +593,10 @@ index 81bd240..a9a1d25 100644
              "{} {} recovery up, misc command {:?} args {:?}, asking for {:?}",
              cfg.device.codename,
 diff --git a/crates/skyward/src/ui.rs b/crates/skyward/src/ui.rs
-index 06374c8..08ba944 100644
+index de19627..e9aef6b 100644
 --- a/crates/skyward/src/ui.rs
 +++ b/crates/skyward/src/ui.rs
-@@ -161,18 +161,19 @@ fn normal_max(max: u32) -> Result<u32> {
+@@ -163,18 +163,19 @@ fn normal_max(max: u32) -> Result<u32> {
          .map(|e| e.map(|e| e.path().join(name)))
          .collect::<std::io::Result<Vec<_>>>()?
          .into_iter()
@@ -782,7 +622,7 @@ index 06374c8..08ba944 100644
      let (normal, full) = (cell(normal)?, cell(full)?);
      ensure!(normal > 0 && normal <= full, "panel {name}: normal maximum {normal} out of {full}");
      Ok((f64::from(max) * f64::from(normal) / f64::from(full)).round() as u32)
-@@ -180,6 +181,9 @@ fn normal_max(max: u32) -> Result<u32> {
+@@ -182,6 +183,9 @@ fn normal_max(max: u32) -> Result<u32> {
  
  /// Leave recovery for the chosen target.
  fn power(target: Target) -> Result<()> {
@@ -792,44 +632,17 @@ index 06374c8..08ba944 100644
      skyward_sys::power(match target {
          Target::System => Power::System,
          Target::Recovery => Power::Recovery,
-@@ -1259,8 +1263,13 @@ impl<'a> Pages<'a> {
-         untaken(&mut unread.battery, "the battery", battery.as_ref().err())?;
-         let info = skyward_info::collect_with(cfg, battery.unwrap_or_default())?;
-         let fonts = Fonts::load(font, 0, mono)?;
-+        // Read before the surface picks its layout: the orientation chosen
-+        // on an earlier start decides which way the pages are laid out.
-+        let kept = settings::read()?;
-+        let portrait = kept.settings().is_some_and(|s| s.portrait);
-         let mut surface = KmsSurface::open("/dev/dri/card0")?;
--        let (w, h) = surface.size();
-+        let native = surface.size();
-+        let (w, h) = if portrait { (native.1, native.0) } else { native };
-         // A touch controller that follows the panel wakes as the panel goes
-         // from rest to running, and at no other time. The recovery service
-         // running again finds it as the earlier run left it, at rest where the
-@@ -1273,7 +1282,8 @@ impl<'a> Pages<'a> {
+@@ -1439,7 +1443,8 @@ impl<'a> Pages<'a> {
              surface.settle()?;
          }
          eprintln!("display {}", surface.describe());
 -        let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
 +        skyward_sys::kmsg(&format!("display {}", surface.describe()))?;
-+        let inputs = Inputs::open(w, h, &cfg.touch, portrait)?;
++        let inputs = Inputs::open(w, h, &cfg.touch)?;
          let started = Instant::now();
          let control = Control::open()?;
-         let haptics = cfg.haptics.as_ref().map(Haptics::open).transpose()?;
-@@ -1301,10 +1311,10 @@ impl<'a> Pages<'a> {
-         // zone. The pages speak the language chosen then, or else the one the
-         // system named with the work it asks for, or the one the installed
-         // system is built to start in, or else the one they last spoke.
--        let kept = settings::read()?;
-         let locale = request.locale.as_deref().or(info.locale.as_deref());
-         let named = locale.map(Lang::for_locale).transpose()?;
-         app.take_settings(kept.settings(), named);
-+        app.state.orientation_switch = cfg.display.orientation_switch;
-         let keeper = Keeper::new(&kept);
-         skyward_sys::kmsg(&format!(
-             "the pages speak {:?}, {}, and the locale named is {}",
-@@ -1335,7 +1345,7 @@ impl<'a> Pages<'a> {
+         let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {
+@@ -1536,7 +1541,7 @@ impl<'a> Pages<'a> {
          let fastboot = first == Screen::Fastboot;
          let port_at = Instant::now();
          let mut transfer: Option<Transfer> = None;
@@ -838,20 +651,6 @@ index 06374c8..08ba944 100644
              match Transfer::start(cfg, &info, app.state.zone()) {
                  Ok(t) => transfer = Some(t),
                  Err(e) => {
-@@ -2511,6 +2521,13 @@ impl Pages<'_> {
-         match fx {
-             // Leaving is the user's answer to whatever the request
-             // still kept in misc asked.
-+            Effect::Orientation(portrait) => {
-+                let mut kept = self.app.settings();
-+                kept.portrait = portrait;
-+                settings::write(&kept)?;
-+                skyward_sys::power(skyward_sys::Power::Recovery)?;
-+                return Ok(Vec::new());
-+            }
-             Effect::Reboot(target) => {
-                 self.done_with_request()?;
-                 power(target)?
 -- 
 2.43.0
 

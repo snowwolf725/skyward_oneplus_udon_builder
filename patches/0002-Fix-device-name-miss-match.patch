@@ -17,8 +17,8 @@ index f1b9314..3754737 100644
      let devices = m.get("pre-device").unwrap_or_default();
 -    if !listed(&phone.device, devices) {
 +    if !(listed(&phone.device, devices) ||
-+         listed("OP5929L1", devices) ||
-+         listed("OP595DL1", devices)) {
++         listed("OP5961L1", devices) ||
++         listed("OP5913L1", devices)) {
          return Err(Refusal::OtherDevice(devices.to_string()));
      }
      if let Some(serials) = m.get("serialno")

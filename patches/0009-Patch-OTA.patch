@@ -1,7 +1,7 @@
-From 8aa5751779aaeaa5300e3493d2f3f04833430055 Mon Sep 17 00:00:00 2001
+From b68e1574f0c0edda79335f23893869dda9006fa1 Mon Sep 17 00:00:00 2001
 From: SnowWolf725 <snowwolf725@gmail.com>
 Date: Wed, 9 Dec 2026 21:12:07 +0800
-Subject: [PATCH] Patch OTA
+Subject: [PATCH 09/11] Patch OTA
 
 ---
  crates/skyward-install/src/ota.rs |  6 +--
@@ -33,7 +33,7 @@ index f0c31e8..1ea9472 100644
  }
  
 diff --git a/crates/skyward-pack/src/main.rs b/crates/skyward-pack/src/main.rs
-index ae7d96e..ae775c7 100644
+index 060d02d..e3a6088 100644
 --- a/crates/skyward-pack/src/main.rs
 +++ b/crates/skyward-pack/src/main.rs
 @@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
@@ -53,7 +53,7 @@ index ae7d96e..ae775c7 100644
              // lets any computer in without authorization when ro.adb.secure is
              // 0; init lets a later line of a property file override an earlier
 @@ -281,6 +283,8 @@ const TASK_PROFILES: &[u8] = include_bytes!("task_profiles.json");
- /// stock recovery does not offer.
+ /// alone, which a stock recovery does not offer.
  const MTP_RC: &[u8] = include_bytes!("mtp.rc");
  
 +/// The tools folder, relative to where skyward-pack runs.
