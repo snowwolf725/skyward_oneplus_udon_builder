@@ -1,6 +1,6 @@
-From 17c89dce5c14e20d66706d68e29239a58f4821c6 Mon Sep 17 00:00:00 2001
+From 83f2686de03d933445fb5c64b407e84c1a182e2b Mon Sep 17 00:00:00 2001
 From: SnowWolf725 <snowwolf725@gmail.com>
-Date: Thu, 10 Dec 2026 15:22:32 +0800
+Date: Sat, 12 Dec 2026 22:28:43 +0800
 Subject: [PATCH] Patch Oneplus Ace2
 
 ---
@@ -13,10 +13,11 @@ Subject: [PATCH] Patch Oneplus Ace2
  crates/skyward-programs/src/phone.rs  |  15 +++
  crates/skyward-programs/src/secure.rs |  39 +++++---
  crates/skyward-sys/src/ueventd.rs     |   3 +-
+ crates/skyward-ui/src/app/act.rs      |  21 ++--
  crates/skyward/src/keys.rs            |  22 ++++-
  crates/skyward/src/secure.rs          | 133 +++++++++++++++++++++++++-
- crates/skyward/src/services.rs        |  39 +++++++-
- 12 files changed, 333 insertions(+), 29 deletions(-)
+ crates/skyward/src/services.rs        |   7 +-
+ 13 files changed, 310 insertions(+), 41 deletions(-)
 
 diff --git a/crates/skyward-binder/src/parcel.rs b/crates/skyward-binder/src/parcel.rs
 index 0e6e510..8d0161b 100644
@@ -92,10 +93,10 @@ index a266fa3..1f44f5f 100644
  /// unpacker reads: the magic number, then each 8 MiB of `input` as one LZ4
  /// block with its compressed length before it. The kernel reads the ramdisks
 diff --git a/crates/skyward-config/src/lib.rs b/crates/skyward-config/src/lib.rs
-index 03032de..71840f0 100644
+index 17e699b..43b482f 100644
 --- a/crates/skyward-config/src/lib.rs
 +++ b/crates/skyward-config/src/lib.rs
-@@ -456,6 +456,13 @@ pub struct Service {
+@@ -452,6 +452,13 @@ pub struct Service {
      /// names it: it keeps these alone, through its change of user.
      #[serde(default)]
      pub capabilities: Vec<String>,
@@ -110,10 +111,10 @@ index 03032de..71840f0 100644
  
  /// The kernel's capabilities, by the names init's capabilities lines give
 diff --git a/crates/skyward-info/src/lib.rs b/crates/skyward-info/src/lib.rs
-index d0452a9..777429f 100644
+index 44497e0..97994a8 100644
 --- a/crates/skyward-info/src/lib.rs
 +++ b/crates/skyward-info/src/lib.rs
-@@ -311,12 +311,25 @@ fn read(path: impl AsRef<Path>) -> Result<String> {
+@@ -464,12 +464,25 @@ fn read(path: impl AsRef<Path>) -> Result<String> {
      Ok(fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?.trim().to_string())
  }
  
@@ -141,7 +142,7 @@ index d0452a9..777429f 100644
          Err(e) => Err(e).with_context(|| format!("read {}", p.display())),
      }
  }
-@@ -470,7 +483,11 @@ fn online(dir: &Path) -> Result<bool> {
+@@ -623,7 +636,11 @@ fn online(dir: &Path) -> Result<bool> {
  fn said_online(read: std::io::Result<String>) -> std::io::Result<bool> {
      match read {
          Ok(s) => Ok(s.trim() == "1"),
@@ -155,7 +156,7 @@ index d0452a9..777429f 100644
      }
  }
 diff --git a/crates/skyward-pack/src/main.rs b/crates/skyward-pack/src/main.rs
-index ae775c7..d3a671d 100644
+index e3a6088..155fd19 100644
 --- a/crates/skyward-pack/src/main.rs
 +++ b/crates/skyward-pack/src/main.rs
 @@ -154,6 +154,41 @@ fn main() -> Result<()> {
@@ -356,6 +357,51 @@ index c2e51de..3cf8f4f 100644
      ("system", 1000),
      ("radio", 1001),
      ("bluetooth", 1002),
+diff --git a/crates/skyward-ui/src/app/act.rs b/crates/skyward-ui/src/app/act.rs
+index 1bb2ea0..a677290 100644
+--- a/crates/skyward-ui/src/app/act.rs
++++ b/crates/skyward-ui/src/app/act.rs
+@@ -565,10 +565,9 @@ impl App {
+                 }
+             }
+             Action::ImeCandidate(i) => {
+-                if let Some(ch) = self.state.ime.take(i) {
+-                    if let Some(field) = self.typing() {
+-                        field.insert(ch);
+-                    }
++                if let Some(ch) = self.state.ime.take(i)
++                    && let Some(field) = self.typing() {
++                    field.insert(ch);
+                 }
+                 self.edits += 1;
+                 self.refresh_keyboard_area();
+@@ -776,20 +775,18 @@ impl App {
+                     return Vec::new();
+                 }
+                 Cap::Space if self.state.ime.composing() => {
+-                    if let Some(ch) = self.state.ime.commit() {
+-                        if let Some(field) = self.typing() {
+-                            field.insert(ch);
+-                        }
++                    if let Some(ch) = self.state.ime.commit()
++                        && let Some(field) = self.typing() {
++                        field.insert(ch);
+                     }
+                     self.edits += 1;
+                     self.refresh_keyboard_area();
+                     return Vec::new();
+                 }
+                 Cap::Enter if self.state.ime.composing() => {
+-                    if let Some(ch) = self.state.ime.commit() {
+-                        if let Some(field) = self.typing() {
+-                            field.insert(ch);
+-                        }
++                    if let Some(ch) = self.state.ime.commit()
++                        && let Some(field) = self.typing() {
++                        field.insert(ch);
+                     }
+                     self.edits += 1;
+                 }
 diff --git a/crates/skyward/src/keys.rs b/crates/skyward/src/keys.rs
 index 8cd0425..8861e1a 100644
 --- a/crates/skyward/src/keys.rs
@@ -583,53 +629,14 @@ index deefa91..7b9851e 100644
          // answers at all is the whole question.
          if now.is_some() && now != was && crate::services::reachable() {
 diff --git a/crates/skyward/src/services.rs b/crates/skyward/src/services.rs
-index addcc9b..40190cd 100644
+index addcc9b..b748fa2 100644
 --- a/crates/skyward/src/services.rs
 +++ b/crates/skyward/src/services.rs
-@@ -19,6 +19,34 @@ use std::process::{Command, ExitStatus, Stdio};
- use std::thread;
- use std::time::{Duration, Instant};
- 
-+/// A shared library that redirects liblog's output into the kernel log. It is
-+/// only for a recovery with no logd of its own: this image carries the stock
-+/// recovery's AOSP logd, which keeps every ALOG line in its own buffers where
-+/// `logcat` reads them, so the shim is left out while that one is up. A stock
-+/// ramdisk that left logd out still gets it, or the ALOG output of the key
-+/// programs would be lost entirely.
-+const LOG_SHIM: &[u8] = include_bytes!("logshim.so");
-+
-+/// Where init makes the socket a program writes its ALOG lines to, named for
-+/// the service that is given it: logd's, here.
-+const LOGD_SOCKET: &str = "/dev/socket/logd";
-+
-+/// Whether a logd is already listening, so that ALOG output has somewhere to
-+/// go and the kernel log need not carry it.
-+fn logd_runs() -> bool {
-+    Path::new(LOGD_SOCKET).exists()
-+}
-+
-+/// Release the shim so that it can be preloaded into every program started
-+/// here, sending their ALOG output to the kernel log.
-+fn log_shim() {
-+    let shim = Path::new("/tmp/liblogshim.so");
-+    if !shim.exists() {
-+        let _ = fs::write(shim, LOG_SHIM);
-+        let _ = fs::set_permissions(shim, fs::Permissions::from_mode(0o755));
-+    }
-+}
-+
- /// A program that ends sooner than this after starting waits this long
- /// before it is started again.
- const RESTART_DELAY: Duration = Duration::from_secs(1);
-@@ -448,7 +476,16 @@ fn run(s: &Service, who: &Credentials, given: &Given) -> Result<String> {
+@@ -448,7 +448,12 @@ fn run(s: &Service, who: &Credentials, given: &Given) -> Result<String> {
  /// searched after those it is given here.
  fn command(s: &Service, who: &Credentials, given: &Given, handed: &[(String, OwnedFd)]) -> Command {
      let mut cmd = Command::new(&s.path);
 -    cmd.args(&s.args).current_dir("/").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-+    if !logd_runs() {
-+        log_shim();
-+        cmd.env("LD_PRELOAD", "/tmp/liblogshim.so");
-+    }
 +    let kmsg = fs::OpenOptions::new().write(true).open("/dev/kmsg").ok();
 +    let (out, err) = match &kmsg {
 +        Some(f) => (Stdio::from(f.try_clone().unwrap()), Stdio::from(f.try_clone().unwrap())),

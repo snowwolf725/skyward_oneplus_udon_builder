@@ -1,0 +1,4370 @@
+From 16043217c9854f92fbf2bbec29ef9296a19321c9 Mon Sep 17 00:00:00 2001
+From: Muse <snowwolf725@muse.ai>
+Date: Sat, 12 Dec 2026 22:10:40 +0800
+Subject: [PATCH] Patch Skyward plugin
+
+---
+ Cargo.lock                              |  13 +
+ Cargo.toml                              |   1 +
+ crates/skyward-plugin/Cargo.toml        |  12 +
+ crates/skyward-plugin/src/abi.rs        |  99 ++++
+ crates/skyward-plugin/src/lib.rs        | 646 ++++++++++++++++++++++++
+ crates/skyward-preview/Cargo.toml       |   1 +
+ crates/skyward-preview/src/main.rs      |  90 +++-
+ crates/skyward-ui/Cargo.toml            |   4 +
+ crates/skyward-ui/locales/de.toml       |  33 ++
+ crates/skyward-ui/locales/en.toml       |  33 ++
+ crates/skyward-ui/locales/es.toml       |  33 ++
+ crates/skyward-ui/locales/fr.toml       |  33 ++
+ crates/skyward-ui/locales/id.toml       |  33 ++
+ crates/skyward-ui/locales/it.toml       |  33 ++
+ crates/skyward-ui/locales/ja.toml       |  33 ++
+ crates/skyward-ui/locales/pl.toml       |  33 ++
+ crates/skyward-ui/locales/pt-BR.toml    |  33 ++
+ crates/skyward-ui/locales/ru.toml       |  33 ++
+ crates/skyward-ui/locales/tr.toml       |  33 ++
+ crates/skyward-ui/locales/uk.toml       |  33 ++
+ crates/skyward-ui/locales/vi.toml       |  33 ++
+ crates/skyward-ui/locales/zh-Hans.toml  |  33 ++
+ crates/skyward-ui/locales/zh-Hant.toml  |  33 ++
+ crates/skyward-ui/src/app/act.rs        | 295 +++++++++++
+ crates/skyward-ui/src/app/draw.rs       |  47 ++
+ crates/skyward-ui/src/app/input.rs      |  67 +++
+ crates/skyward-ui/src/app/mod.rs        | 220 ++++++++
+ crates/skyward-ui/src/app/nav.rs        |  31 +-
+ crates/skyward-ui/src/app/split.rs      |   3 +-
+ crates/skyward-ui/src/app/state.rs      |  24 +
+ crates/skyward-ui/src/app/testing.rs    |   2 +-
+ crates/skyward-ui/src/canvas.rs         |  12 +
+ crates/skyward-ui/src/lib.rs            |   2 +
+ crates/skyward-ui/src/pages.rs          | 351 ++++++++++++-
+ crates/skyward-ui/src/plugin_net.rs     | 250 +++++++++
+ crates/skyward-ui/src/plugin_runtime.rs | 296 +++++++++++
+ crates/skyward-ui/src/search.rs         |   1 +
+ crates/skyward-ui/src/widgets.rs        |   7 +-
+ crates/skyward/Cargo.toml               |   3 +-
+ crates/skyward/src/catalog.rs           | 109 ++++
+ crates/skyward/src/main.rs              |   6 +
+ crates/skyward/src/plugin_install.rs    | 173 +++++++
+ crates/skyward/src/plugin_manifest.rs   |  82 +++
+ crates/skyward/src/ui.rs                | 208 +++++++-
+ 44 files changed, 3538 insertions(+), 12 deletions(-)
+ create mode 100755 crates/skyward-plugin/Cargo.toml
+ create mode 100755 crates/skyward-plugin/src/abi.rs
+ create mode 100755 crates/skyward-plugin/src/lib.rs
+ create mode 100755 crates/skyward-ui/src/plugin_net.rs
+ create mode 100755 crates/skyward-ui/src/plugin_runtime.rs
+ create mode 100755 crates/skyward/src/catalog.rs
+ create mode 100644 crates/skyward/src/plugin_install.rs
+ create mode 100644 crates/skyward/src/plugin_manifest.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index b29963d..d7219be 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2485,6 +2485,7 @@ dependencies = [
+  "skyward-mtp",
+  "skyward-net",
+  "skyward-omapi",
++ "skyward-plugin",
+  "skyward-programs",
+  "skyward-sys",
+  "skyward-systems",
+@@ -2705,6 +2706,14 @@ dependencies = [
+  "unpayload",
+ ]
+ 
++[[package]]
++name = "skyward-plugin"
++version = "0.6.1"
++dependencies = [
++ "serde",
++ "serde_json",
++]
++
+ [[package]]
+ name = "skyward-preview"
+ version = "0.6.1"
+@@ -2716,6 +2725,7 @@ dependencies = [
+  "skyward-info",
+  "skyward-install",
+  "skyward-net",
++ "skyward-plugin",
+  "skyward-systems",
+  "skyward-ui",
+  "skyward-vab",
+@@ -2799,6 +2809,8 @@ dependencies = [
+  "skyward-info",
+  "skyward-install",
+  "skyward-net",
++ "skyward-plugin",
++ "skyward-sys",
+  "skyward-systems",
+  "skyward-vab",
+  "svgtypes",
+@@ -2808,6 +2820,7 @@ dependencies = [
+  "ttf-parser",
+  "unicode-script",
+  "unicode-width",
++ "ureq",
+  "vt100",
+ ]
+ 
+diff --git a/Cargo.toml b/Cargo.toml
+index 9d47205..731d0fb 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -10,6 +10,7 @@ members = [
+     "crates/skyward-modules",
+     "crates/skyward-omapi",
+     "crates/skyward-programs",
++    "crates/skyward-plugin",
+     "crates/skyward-ui",
+     "crates/skyward-crypto",
+     "crates/skyward-files",
+diff --git a/crates/skyward-plugin/Cargo.toml b/crates/skyward-plugin/Cargo.toml
+new file mode 100755
+index 0000000..15a4c79
+--- /dev/null
++++ b/crates/skyward-plugin/Cargo.toml
+@@ -0,0 +1,12 @@
++[package]
++name = "skyward-plugin"
++version.workspace = true
++edition.workspace = true
++license.workspace = true
++
++[lints]
++workspace = true
++
++[dependencies]
++serde = { workspace = true }
++serde_json = "1.0.154"
+diff --git a/crates/skyward-plugin/src/abi.rs b/crates/skyward-plugin/src/abi.rs
+new file mode 100755
+index 0000000..618688d
+--- /dev/null
++++ b/crates/skyward-plugin/src/abi.rs
+@@ -0,0 +1,99 @@
++//! The C boundary between Skyward and a plug-in's `payload` library.
++//!
++//! The recovery owns the display and the input devices. A plug-in is given
++//! a small set of callbacks to draw into a rectangle of Skyward's canvas,
++//! and receives touch and key events from Skyward. Everything crossing the
++//! boundary has a fixed C layout so a plug-in can be built in any language.
++
++use std::os::raw::c_void;
++
++/// The version of this boundary. Both sides refuse a mismatch.
++pub const ABI_VERSION: u32 = 1;
++
++/// The symbol a plug-in's library exports to hand over its table.
++pub const ENTRY_SYMBOL: &str = "skyward_plugin_entry";
++
++/// `0xAARRGGBB`, with alpha above red, as Android formats a colour.
++pub type Color = u32;
++
++/// A finger in the plug-in's own rectangle, not the phone's screen.
++#[repr(C)]
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct TouchEvent {
++    /// 0: finger down, 1: finger moved, 2: finger lifted.
++    pub kind: u8,
++    pub x: f32,
++    pub y: f32,
++}
++
++/// Key codes passed to a plug-in.
++pub const KEY_BACK: u32 = 1;
++pub const KEY_VOLUME_UP: u32 = 2;
++pub const KEY_VOLUME_DOWN: u32 = 3;
++pub const KEY_POWER: u32 = 4;
++
++/// What the host gives the plug-in. `data` is a host-private pointer the
++/// plug-in must hand back to the callbacks unchanged.
++#[repr(C)]
++pub struct HostApi {
++    pub version: u32,
++    /// Fill an opaque rectangle.
++    pub fill_rect: unsafe extern "C" fn(data: *mut c_void, x: f32, y: f32, w: f32, h: f32, color: Color),
++    /// Fill a rectangle with rounded corners.
++    pub fill_round_rect: unsafe extern "C" fn(
++        data: *mut c_void,
++        x: f32,
++        y: f32,
++        w: f32,
++        h: f32,
++        r: f32,
++        color: Color,
++    ),
++    /// Draw UTF-8 text with its baseline at `(x, baseline)`; `px` is its em
++    /// size. `len` is a byte count, not a character count.
++    pub text: unsafe extern "C" fn(
++        data: *mut c_void,
++        x: f32,
++        baseline: f32,
++        px: f32,
++        color: Color,
++        text: *const u8,
++        len: usize,
++    ),
++    /// How wide UTF-8 text is at `px`.
++    pub text_width: unsafe extern "C" fn(data: *mut c_void, px: f32, text: *const u8, len: usize) -> f32,
++    /// Milliseconds since the epoch, for a plug-in that animates.
++    pub now: unsafe extern "C" fn() -> u64,
++    /// Ask the host for one GET in the background. `url` is UTF-8 bytes,
++    /// not NUL-terminated. Returns the request's id, or 0 when it could
++    /// not be started. The host owns the network: a plug-in never opens a
++    /// socket of its own.
++    pub http_get: unsafe extern "C" fn(url: *const u8, url_len: usize) -> i32,
++    /// Take a GET's answer once it is there. Returns -1 while the answer is
++    /// on its way, -2 when the request failed (then `buf` holds the reason
++    /// as UTF-8), otherwise the number of body bytes copied into `buf`, at
++    /// most `cap`. An answer is taken once; later calls give -3.
++    pub http_poll: unsafe extern "C" fn(id: i32, buf: *mut u8, cap: usize) -> i32,
++}
++
++/// What a plug-in gives the host. Each function is optional to use but the
++/// table itself is fixed: a version mismatch rejects the library before any
++/// of it is called.
++#[repr(C)]
++pub struct PluginExports {
++    pub version: u32,
++    /// Make one instance of the plug-in, keeping `host` for later calls.
++    pub create: unsafe extern "C" fn(host: *const HostApi) -> *mut c_void,
++    /// Destroy an instance made by `create`.
++    pub destroy: unsafe extern "C" fn(instance: *mut c_void),
++    /// Draw the plug-in's rectangle, `w` by `h` pixels.
++    pub render: unsafe extern "C" fn(instance: *mut c_void, data: *mut c_void, w: u32, h: u32),
++    /// Pass on a finger event; return 1 when the plug-in used it.
++    pub touch: unsafe extern "C" fn(instance: *mut c_void, event: TouchEvent) -> u8,
++    /// Pass on a key; return 1 when the plug-in used it, 0 to let the
++    /// recovery handle Back and leave the plug-in.
++    pub key: unsafe extern "C" fn(instance: *mut c_void, key: u32) -> u8,
++}
++
++/// The type of `skyward_plugin_entry`.
++pub type EntryFn = unsafe extern "C" fn() -> *const PluginExports;
+diff --git a/crates/skyward-plugin/src/lib.rs b/crates/skyward-plugin/src/lib.rs
+new file mode 100755
+index 0000000..abeab3d
+--- /dev/null
++++ b/crates/skyward-plugin/src/lib.rs
+@@ -0,0 +1,646 @@
++//! The plug-in store and the plug-ins installed on the phone.
++//!
++//! The recovery's UI crate owns the drawing; this crate owns the data, the
++//! reading of `plugin.json` files and the filtering, so the plug-in manager
++//! can be maintained on its own.
++
++pub mod abi;
++
++use serde::Deserialize;
++use std::collections::{BTreeMap, BTreeSet};
++use std::fs;
++use std::path::{Path, PathBuf};
++
++/// The outline used for a plug-in's icon tile. The UI crate maps this to
++/// its own icon set, so this crate needs no drawing dependency.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Icon {
++    Globe,
++    Layers,
++    Folder,
++    More,
++    Wlan,
++    Terminal,
++    Info,
++}
++
++/// The colour of a plug-in's icon tile, named the way the stock Settings
++/// names its palette. The UI crate maps this to its own colour type.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Color {
++    Blue,
++    Green,
++    Purple,
++    Slate,
++    Orange,
++    Red,
++}
++
++/// One plug-in in the store or installed on the phone.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Entry {
++    pub id: String,
++    pub name: String,
++    pub detail: String,
++    pub icon: Icon,
++    pub color: Color,
++    pub installed: bool,
++    /// The `payload` from this plug-in's manifest, when it names one.
++    pub payload: Option<String>,
++    /// The folder holding the manifest and the payload beside it.
++    pub dir: Option<PathBuf>,
++    /// The store's version of this plug-in, when it names one.
++    pub version: String,
++    /// The store's screenshot, as it named it: a path or a full URL.
++    pub screenshot: String,
++    /// Where the store keeps this plug-in's own `plugin.json`.
++    pub manifest_url: String,
++    /// Where the store keeps the package an Install button would fetch.
++    pub install_url: String,
++    /// The summary and description read from that manifest for the chosen
++    /// language, once the detail page has asked for them.
++    pub manifest_words: Option<ManifestWords>,
++    /// The package's length, as the store says, checked before unpacking.
++    pub package_size: u64,
++    /// The package's SHA-256, as the store says, in hex.
++    pub package_sha256: String,
++}
++
++impl Entry {
++    /// The library the runtime should load for this plug-in, if it has one.
++    pub fn runtime_path(&self) -> Option<PathBuf> {
++        Some(self.dir.as_ref()?.join(self.payload.as_ref()?))
++    }
++}
++
++/// The two lists the plug-in page switches between.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Tab {
++    #[default]
++    Store,
++    Installed,
++}
++
++impl Tab {
++    /// The tab at this place in the rounded strip; anything unknown is the
++    /// store, the page's starting list.
++    pub fn from_index(index: usize) -> Self {
++        match index {
++            1 => Self::Installed,
++            _ => Self::Store,
++        }
++    }
++
++    /// This tab's place in the rounded strip.
++    pub fn index(self) -> usize {
++        match self {
++            Self::Store => 0,
++            Self::Installed => 1,
++        }
++    }
++}
++
++/// Where the store's list is fetched from when its tab opens.
++pub const CATALOG_URL: &str =
++    "https://raw.githubusercontent.com/snowwolf725/skyward_plugins/refs/heads/main/catalog.json";
++
++/// The directory `catalog.json` was fetched from. Screenshots in the list
++/// name files beside it, so they are looked up here.
++pub const CATALOG_BASE: &str =
++    "https://raw.githubusercontent.com/snowwolf725/skyward_plugins/refs/heads/main/";
++
++/// Turn a `screenshot` name into a URL the downloader can ask for.
++/// A full URL is left alone.
++pub fn screenshot_url(named: &str) -> String {
++    let named = named.trim();
++    if named.is_empty() || named.starts_with("http://") || named.starts_with("https://") {
++        return named.to_string();
++    }
++    format!("{CATALOG_BASE}{}", named.trim_start_matches('/'))
++}
++
++/// Whether an id can name one folder in the plug-in directory. Ids come
++/// from the store, so they must not be able to name another place on the
++/// phone when used as a folder name.
++pub fn safe_id(id: &str) -> bool {
++    !id.is_empty()
++        && id != "."
++        && id != ".."
++        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
++}
++
++/// The store's `catalog.json`. Only the fields the plug-in manager needs
++/// are modelled; every other field in the file is ignored.
++#[derive(Clone, Debug, Deserialize)]
++struct Catalog {
++    schema: u32,
++    plugins: Vec<Offer>,
++}
++
++/// One plug-in offered by the store.
++#[derive(Clone, Debug, Deserialize)]
++struct Offer {
++    id: String,
++    name: String,
++    version: String,
++    category: String,
++    summary: String,
++    screenshot: String,
++    manifest_url: String,
++    package_url: String,
++    package_size: u64,
++    package_sha256: String,
++}
++
++/// Turn the downloaded `catalog.json` into the offers the store draws.
++/// A broken answer says why, leaving whatever the page held before.
++pub fn parse_catalog(bytes: &[u8], locale: &str) -> Result<Vec<Entry>, String> {
++    let catalog: Catalog = serde_json::from_slice(bytes).map_err(|e| format!("the plug-in list is not JSON: {e}"))?;
++    if catalog.schema > 1 {
++        return Err(format!("the plug-in list uses schema {} and this build knows 1", catalog.schema));
++    }
++    let mut found = Vec::new();
++    for offer in catalog.plugins {
++        if offer.id.is_empty() || offer.name.is_empty() || found.iter().any(|e: &Entry| e.id == offer.id) {
++            continue;
++        }
++        let icon = category_icon(&offer.category).unwrap_or_else(|| icon_named(&offer.screenshot));
++        found.push(Entry {
++            id: offer.id,
++            name: localized_name(&offer.name, locale),
++            detail: offer.summary,
++            icon,
++            color: color_of(icon),
++            installed: false,
++            payload: None,
++            dir: None,
++            version: offer.version,
++            screenshot: offer.screenshot,
++            manifest_url: offer.manifest_url,
++            install_url: offer.package_url,
++            package_size: offer.package_size,
++            package_sha256: offer.package_sha256,
++            manifest_words: None,
++        });
++    }
++    found.sort_by(|a, b| a.name.cmp(&b.name));
++    Ok(found)
++}
++
++/// The store's own categories name the tile better than `default.png`.
++fn category_icon(category: &str) -> Option<Icon> {
++    match category.to_ascii_lowercase().as_str() {
++        "network" => Some(Icon::Globe),
++        "backup" => Some(Icon::Folder),
++        "multimedia" => Some(Icon::Layers),
++        "games" => Some(Icon::More),
++        "tools" => Some(Icon::Terminal),
++        "system" => Some(Icon::Info),
++        _ => None,
++    }
++}
++
++/// The store's catalogue has one name per plug-in; the chosen locale is
++/// kept for the day it carries localizations like `plugin.json` does.
++fn localized_name(name: &str, _locale: &str) -> String {
++    name.to_string()
++}
++
++/// The entries to draw for this tab and search query. `store` holds the
++/// list downloaded from the plug-in store, and `installed` the plug-ins
++/// read from the phone's shared storage.
++pub fn visible(tab: Tab, query: &str, store: &[Entry], installed: &[Entry]) -> Vec<Entry> {
++    let needle = query.trim().to_lowercase();
++    let source = match tab {
++        Tab::Store => store.to_vec(),
++        Tab::Installed => installed.to_vec(),
++    };
++    source
++        .into_iter()
++        .filter(|entry| tab != Tab::Installed || entry.installed)
++        .filter(|entry| {
++            needle.is_empty() || entry.name.to_lowercase().contains(&needle) || entry.detail.to_lowercase().contains(&needle)
++        })
++        .collect()
++}
++
++/// The words a plug-in writes in one language in its `localizations` table.
++#[derive(Clone, Debug, Default, Deserialize)]
++#[serde(default)]
++struct Words {
++    name: String,
++    summary: String,
++    description: String,
++}
++
++/// The summary and description the store's detail page draws, read from a
++/// plug-in's own `plugin.json` rather than from the catalogue.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct ManifestWords {
++    pub summary: String,
++    pub description: String,
++    /// What the plug-in asked for in `plugin.json`.
++    pub permissions: Vec<String>,
++}
++
++/// Read a plug-in's `plugin.json` for the language the user chose. The
++/// exact locale is looked up first, then `en`; a manifest with neither
++/// falls back to its own top-level description.
++pub fn parse_manifest(bytes: &[u8], locale: &str) -> Result<ManifestWords, String> {
++    let manifest: Manifest = serde_json::from_slice(bytes).map_err(|e| format!("the plug-in manifest is not JSON: {e}"))?;
++    let fallback = ManifestWords {
++        summary: manifest.description.clone(),
++        description: manifest.description.clone(),
++        permissions: manifest.permissions.clone(),
++    };
++    let Some(picked) = manifest.localizations.get(locale).or_else(|| manifest.localizations.get("en")) else {
++        return Ok(fallback);
++    };
++    Ok(ManifestWords {
++        summary: if picked.summary.is_empty() { fallback.summary } else { picked.summary.clone() },
++        description: if picked.description.is_empty() { fallback.description } else { picked.description.clone() },
++        permissions: fallback.permissions,
++    })
++}
++
++/// A plug-in's `plugin.json`. Fields the manager does not draw are ignored,
++/// which lets later protocol versions add fields without breaking it.
++#[derive(Clone, Debug, Default, Deserialize)]
++#[serde(default)]
++struct Manifest {
++    schema: u32,
++    id: String,
++    name: String,
++    version: String,
++    description: String,
++    icon: String,
++    payload: String,
++    permissions: Vec<String>,
++    localizations: BTreeMap<String, Words>,
++}
++
++/// The locale key a plug-in is likeliest to write for one of the recovery's
++/// languages. The plug-ins use Android's `zh_TW`-style keys; the pages name
++/// their languages with BCP 47 tags.
++pub fn locale_for(tag: &str) -> &'static str {
++    match tag {
++        "zh-Hans" => "zh_CN",
++        "zh-Hant" => "zh_TW",
++        "en" => "en",
++        "de" => "de_DE",
++        "es" => "es_ES",
++        "fr" => "fr_FR",
++        "id" => "id_ID",
++        "it" => "it_IT",
++        "ja" => "ja_JP",
++        "pl" => "pl_PL",
++        "pt-BR" => "pt_BR",
++        "ru" => "ru_RU",
++        "tr" => "tr_TR",
++        "uk" => "uk_UA",
++        "vi" => "vi_VN",
++        _ => "en",
++    }
++}
++
++/// A plug-in's name and short summary in `locale`. A translation without a
++/// summary falls back to the manifest's own description.
++fn words(manifest: &Manifest, locale: &str) -> (String, String) {
++    let picked = manifest.localizations.get(locale).or_else(|| manifest.localizations.get("en"));
++    let name = picked.map(|w| w.name.as_str()).filter(|s| !s.is_empty()).unwrap_or(&manifest.name);
++    let fallback = picked.map(|w| w.description.as_str()).filter(|s| !s.is_empty()).unwrap_or(&manifest.description);
++    let summary = picked.map(|w| w.summary.as_str()).filter(|s| !s.is_empty()).unwrap_or(fallback);
++    (name.to_string(), summary.to_string())
++}
++
++/// The named icon of a plug-in, with a plain folder for the names this
++/// build does not know.
++fn icon_named(name: &str) -> Icon {
++    match name.to_ascii_lowercase().as_str() {
++        "globe" | "browser" | "web" => Icon::Globe,
++        "layers" | "apps" => Icon::Layers,
++        "folder" | "files" => Icon::Folder,
++        "more" | "dots" => Icon::More,
++        "wlan" | "wifi" | "network" => Icon::Wlan,
++        "terminal" | "shell" => Icon::Terminal,
++        "info" | "sysinfo" | "system" => Icon::Info,
++        _ => Icon::Folder,
++    }
++}
++
++/// A stable tile colour for each kind of plug-in. `plugin.json` has no
++/// colour of its own, so the icon decides it.
++fn color_of(icon: Icon) -> Color {
++    match icon {
++        Icon::Globe => Color::Blue,
++        Icon::Layers => Color::Purple,
++        Icon::Folder => Color::Slate,
++        Icon::More => Color::Red,
++        Icon::Wlan => Color::Orange,
++        Icon::Terminal => Color::Green,
++        Icon::Info => Color::Blue,
++    }
++}
++
++/// Read the plug-ins installed under `root`. Every sub-folder holding a
++/// readable `plugin.json` is one installed plug-in; a missing root, an
++/// unreadable or broken file, and a manifest without an identity are passed
++/// over. The list is sorted by name so it stays in the same order.
++pub fn discover(root: &Path, locale: &str) -> Vec<Entry> {
++    let Ok(folders) = fs::read_dir(root) else {
++        return Vec::new();
++    };
++    let mut seen = BTreeSet::new();
++    let mut found = Vec::new();
++    for folder in folders.flatten() {
++        if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
++            continue;
++        }
++        let at = folder.path().join("plugin.json");
++        let Ok(bytes) = fs::read(&at) else {
++            continue;
++        };
++        let Ok(manifest) = serde_json::from_slice::<Manifest>(&bytes) else {
++            continue;
++        };
++        if manifest.id.is_empty() || manifest.name.is_empty() || !seen.insert(manifest.id.clone()) {
++            continue;
++        }
++        let (name, summary) = words(&manifest, locale);
++        let icon = icon_named(&manifest.icon);
++        found.push(Entry {
++            id: manifest.id,
++            name,
++            detail: summary,
++            icon,
++            color: color_of(icon),
++            installed: true,
++            payload: (!manifest.payload.is_empty()).then(|| manifest.payload.clone()),
++            dir: Some(folder.path()),
++            version: manifest.version,
++            screenshot: String::new(),
++            manifest_url: String::new(),
++            install_url: String::new(),
++            package_size: 0,
++            package_sha256: String::new(),
++            manifest_words: None,
++        });
++    }
++    found.sort_by(|a, b| a.name.cmp(&b.name));
++    found
++}
++
++#[cfg(test)]
++fn temporary_root(test: &str) -> std::path::PathBuf {
++    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
++    let at = std::env::temp_dir().join(format!("skyward-plugin-{test}-{nanos}"));
++    fs::create_dir_all(&at).unwrap();
++    at
++}
++
++#[cfg(test)]
++fn write_manifest(root: &Path, folder: &str, json: &str) {
++    let at = root.join(folder);
++    fs::create_dir_all(&at).unwrap();
++    fs::write(at.join("plugin.json"), json).unwrap();
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{discover, locale_for, parse_catalog, parse_manifest, safe_id, visible, Entry, Icon, Tab};
++    use std::fs;
++    use std::path::Path;
++
++    const CATALOG: &str = r#"{
++        "schema": 1,
++        "generated": "2026-10-31T20:05:16Z",
++        "plugins": [
++            {"id":"mirror","name":"Skyward Mirror","version":"0.3.1","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/mirror.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"network","summary":"Remote control for Skyward Recovery."},
++            {"id":"settings-backup","name":"Skyward Settings Backup","version":"1.0.0","screenshot":"backup.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/backup.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"backup","summary":"Back up Skyward Recovery preferences."},
++            {"id":"browser","name":"Skyward Browser","version":"2.0.0","screenshot":"browser.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/browser.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"network","summary":"Browse the web directly in recovery."}
++        ]
++    }"#;
++
++    #[test]
++    fn the_store_shows_every_offer_from_the_downloaded_list() {
++        let store = parse_catalog(CATALOG.as_bytes(), "en").unwrap();
++        assert_eq!(store.len(), 3);
++        assert_eq!(visible(Tab::Store, "", &store, &[]).len(), store.len());
++        assert!(store.iter().all(|e| !e.installed && e.dir.is_none()));
++        let backup = store.iter().find(|e| e.id == "settings-backup").unwrap();
++        assert_eq!(backup.detail, "Back up Skyward Recovery preferences.");
++        assert_eq!(backup.icon, Icon::Folder);
++        let mirror = store.iter().find(|e| e.id == "mirror").unwrap();
++        assert_eq!(mirror.version, "0.3.1");
++        assert_eq!(mirror.manifest_url, "https://example.test/manifest.json");
++        assert_eq!(mirror.screenshot, "default.png");
++        assert_eq!(mirror.install_url, "https://example.test/mirror.aerap");
++        assert_eq!(backup.screenshot, "backup.png");
++        let browser = store.iter().find(|e| e.id == "browser").unwrap();
++        assert_eq!(browser.screenshot, "browser.png");
++    }
++
++    #[test]
++    fn the_current_catalog_shape_is_understood() {
++        let current = r#"{
++            "schema": 1,
++            "generated": "2026-10-31T20:05:16Z",
++            "plugins": [
++                {
++                    "id": "example",
++                    "name": "Skyward Plugin Example",
++                    "screenshot": "https://raw.githubusercontent.com/snowwolf725/skyward_plugin_example/refs/heads/main/resources/Screenshot.png",
++                    "version": "0.1.0",
++                    "category": "tools",
++                    "summary": "Skyward Plugin Example.",
++                    "manifest_url": "https://raw.githubusercontent.com/snowwolf725/skyward_plugin_example/refs/heads/main/resources/plugin.json",
++                    "package_url": "https://github.com/snowwolf725/skyward_plugin_example/releases/download/v0.1.0/skyward-plugin-example-0.1.0.zip",
++                    "package_size": 157842,
++                    "package_sha256": "809810e7624d6bd00642a1f2a57dfeee4bc203be7e45b95b84da6aec08f1cde8"
++                }
++            ]
++        }"#;
++        let store = parse_catalog(current.as_bytes(), "en").unwrap();
++        assert_eq!(store.len(), 1);
++        let example = &store[0];
++        assert_eq!(example.id, "example");
++        assert_eq!(example.name, "Skyward Plugin Example");
++        assert_eq!(example.detail, "Skyward Plugin Example.");
++        assert_eq!(example.icon, Icon::Terminal);
++        assert_eq!(example.screenshot, "https://raw.githubusercontent.com/snowwolf725/skyward_plugin_example/refs/heads/main/resources/Screenshot.png");
++        assert_eq!(example.manifest_url, "https://raw.githubusercontent.com/snowwolf725/skyward_plugin_example/refs/heads/main/resources/plugin.json");
++        assert_eq!(example.install_url, "https://github.com/snowwolf725/skyward_plugin_example/releases/download/v0.1.0/skyward-plugin-example-0.1.0.zip");
++        assert_eq!(example.package_size, 157842);
++        assert_eq!(example.package_sha256, "809810e7624d6bd00642a1f2a57dfeee4bc203be7e45b95b84da6aec08f1cde8");
++    }
++
++    #[test]
++    fn screenshot_names_become_urls_beside_the_catalog() {
++        assert_eq!(super::screenshot_url("default.png"), format!("{}default.png", super::CATALOG_BASE));
++        assert_eq!(super::screenshot_url("/shots/a.png"), format!("{}shots/a.png", super::CATALOG_BASE));
++        assert_eq!(super::screenshot_url("https://example.test/a.png"), "https://example.test/a.png");
++        assert_eq!(super::screenshot_url(""), "");
++    }
++
++    #[test]
++    fn a_query_matches_a_name_or_its_kind() {
++        let store = parse_catalog(CATALOG.as_bytes(), "en").unwrap();
++        assert_eq!(visible(Tab::Store, "remote", &store, &[]).len(), 1);
++        assert_eq!(visible(Tab::Store, "backup", &store, &[]).len(), 1);
++        assert_eq!(visible(Tab::Store, "  BACKUP  ", &store, &[]).len(), 1);
++    }
++
++    #[test]
++    fn a_broken_or_newer_catalog_is_refused() {
++        assert!(parse_catalog(b"{ not json", "en").is_err());
++        assert!(parse_catalog(br#"{"schema":2,"plugins":[]}"#, "en").is_err());
++        assert_eq!(
++            parse_catalog(
++                br#"{"schema":1,"plugins":[{"id":"","name":"None","version":"1","screenshot":"none.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/a.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"tools","summary":"None"}]}"#,
++                "en"
++            )
++            .unwrap()
++            .len(),
++            0
++        );
++    }
++
++    #[test]
++    fn a_query_is_limited_to_the_chosen_list() {
++        let installed = vec![Entry {
++            id: "sysinfo".into(),
++            name: "AERA SysInfo".into(),
++            detail: "Social".into(),
++            icon: Icon::Info,
++            color: super::Color::Blue,
++            installed: true,
++            payload: None,
++            dir: None,
++            version: String::new(),
++            screenshot: String::new(),
++            manifest_url: String::new(),
++            install_url: String::new(),
++            package_size: 0,
++            package_sha256: String::new(),
++            manifest_words: None,
++        }];
++        assert_eq!(visible(Tab::Installed, "", &[], &installed).len(), 1);
++        assert_eq!(visible(Tab::Installed, "social", &[], &installed).len(), 1);
++        assert!(visible(Tab::Installed, "mail", &[], &installed).is_empty());
++    }
++
++    #[test]
++    fn tabs_have_stable_places_in_the_strip() {
++        assert_eq!(Tab::from_index(0), Tab::Store);
++        assert_eq!(Tab::from_index(1), Tab::Installed);
++        assert_eq!(Tab::from_index(9), Tab::Store);
++        assert_eq!(Tab::Store.index(), 0);
++        assert_eq!(Tab::Installed.index(), 1);
++    }
++
++    #[test]
++    fn a_missing_folder_has_no_plug_ins() {
++        assert!(discover(Path::new("/no/such/skyward/plugins"), "en").is_empty());
++    }
++
++    #[test]
++    fn each_sub_folder_with_a_manifest_is_one_installed_plug_in() {
++        let root = super::temporary_root("discover");
++        super::write_manifest(
++            &root,
++            "sysinfo",
++            r#"{
++                "schema": 1,
++                "id": "sysinfo",
++                "name": "AERA SysInfo",
++                "version": "0.1.3",
++                "description": "Inspect live hardware, power, storage, boot, security, and device history data.",
++                "type": "ui-runtime",
++                "entry": "main",
++                "icon": "info",
++                "payload": "runtime.so",
++                "payload_size": 52656,
++                "localizations": {
++                    "zh_TW": { "name": "AERA 系統資訊", "description": "檢視即時硬體資料。" },
++                    "de_DE": { "name": "AERA SysInfo", "description": "Live-Daten anzeigen." }
++                }
++            }"#,
++        );
++        super::write_manifest(&root, "browser", r#"{"schema":1,"id":"browser","name":"Browser","description":"Web","icon":"globe"}"#);
++        super::write_manifest(&root, "broken", "{ not json");
++        super::write_manifest(&root, "empty", r#"{"schema":1,"name":"No id"}"#);
++        fs::write(root.join("plugin.json"), "{}").unwrap();
++
++        let found = discover(&root, "zh_TW");
++        assert_eq!(found.len(), 2);
++        let sysinfo = found.iter().find(|e| e.id == "sysinfo").unwrap();
++        assert_eq!(sysinfo.name, "AERA 系統資訊");
++        assert_eq!(sysinfo.detail, "檢視即時硬體資料。");
++        assert_eq!(sysinfo.icon, Icon::Info);
++        assert!(sysinfo.installed);
++        assert!(sysinfo.runtime_path().unwrap().ends_with("sysinfo/runtime.so"));
++        assert_eq!(discover(&root, "en")[0].name, "AERA SysInfo");
++        assert_eq!(found.iter().find(|e| e.id == "browser").unwrap().icon, Icon::Globe);
++
++        fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn a_manifest_finds_its_words_in_the_chosen_language_or_english() {
++        let manifest = r#"{
++            "schema": 1, "id": "sample", "name": "Example", "description": "Top level",
++            "permissions": ["display", "touch-input", "network"],
++            "localizations": {
++                "en": { "summary": "English summary", "description": "English description" },
++                "zh_TW": { "summary": "中文摘要", "description": "中文說明" }
++            }
++        }"#;
++        assert_eq!(
++            parse_manifest(manifest.as_bytes(), "zh_TW").unwrap(),
++            super::ManifestWords {
++                summary: "中文摘要".into(),
++                description: "中文說明".into(),
++                permissions: vec!["display".into(), "touch-input".into(), "network".into()],
++            }
++        );
++        assert_eq!(
++            parse_manifest(manifest.as_bytes(), "de_DE").unwrap(),
++            super::ManifestWords {
++                summary: "English summary".into(),
++                description: "English description".into(),
++                permissions: vec!["display".into(), "touch-input".into(), "network".into()],
++            }
++        );
++        let bare = br#"{"schema":1,"id":"x","name":"X","description":"Only a description"}"#;
++        assert_eq!(
++            parse_manifest(bare, "ja_JP").unwrap(),
++            super::ManifestWords {
++                summary: "Only a description".into(),
++                description: "Only a description".into(),
++                permissions: Vec::new(),
++            }
++        );
++        assert!(parse_manifest(b"{ not json", "en").is_err());
++    }
++
++    #[test]
++    fn a_language_finds_the_locale_a_plug_in_writes() {
++        assert_eq!(locale_for("zh-Hant"), "zh_TW");
++        assert_eq!(locale_for("zh-Hans"), "zh_CN");
++        assert_eq!(locale_for("pt-BR"), "pt_BR");
++        assert_eq!(locale_for("de"), "de_DE");
++        assert_eq!(locale_for("unknown"), "en");
++    }
++
++    #[test]
++    fn an_id_must_be_one_safe_folder_name() {
++        assert!(safe_id("sample"));
++        assert!(safe_id("a-b_c.1"));
++        assert!(!safe_id(""));
++        assert!(!safe_id("."));
++        assert!(!safe_id(".."));
++        assert!(!safe_id("../other"));
++        assert!(!safe_id("a/b"));
++        assert!(!safe_id("a b"));
++    }
++}
+diff --git a/crates/skyward-preview/Cargo.toml b/crates/skyward-preview/Cargo.toml
+index 19c6a9f..b8b9904 100644
+--- a/crates/skyward-preview/Cargo.toml
++++ b/crates/skyward-preview/Cargo.toml
+@@ -21,6 +21,7 @@ skyward-config = { path = "../skyward-config" }
+ skyward-info = { path = "../skyward-info" }
+ skyward-install = { path = "../skyward-install" }
+ skyward-net = { path = "../skyward-net" }
++skyward-plugin = { path = "../skyward-plugin" }
+ skyward-systems = { path = "../skyward-systems" }
+ skyward-ui = { path = "../skyward-ui" }
+ skyward-vab = { path = "../skyward-vab" }
+diff --git a/crates/skyward-preview/src/main.rs b/crates/skyward-preview/src/main.rs
+index 4be3089..99d939f 100644
+--- a/crates/skyward-preview/src/main.rs
++++ b/crates/skyward-preview/src/main.rs
+@@ -12,11 +12,12 @@ use skyward_net::release::{Release, Unanswered};
+ use skyward_net::saved::{Saved, SavedNetworks, Secret};
+ use skyward_net::supplicant::Security;
+ use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, Traffic, Wlan};
++use skyward_plugin::{Color as PluginColor, Entry as PluginEntry, Icon as PluginIcon};
+ use skyward_systems::{Named, Other, Overview, Who};
+ use skyward_ui::app::{
+     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupField, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
+     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd,
+-    Keep, Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Naming, Part, PartKind, PartStop, Pick, Place, Region, Screen,
++    Keep, Key, Keys, LeftOut, LeftOutWhy, LogSources, Missing, MountFailure, MountRow, Naming, Part, PartKind, PartStop, Pick, Place, PlugInShot, Region, Screen,
+     SkywardEnd, SkywardJob, SkywardStage, Source, State,
+     SystemChoice, SystemsWork, Target, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, TARGETS, listed,
+ };
+@@ -212,9 +213,48 @@ fn main() -> Result<()> {
+     let info = nezha(&cfg);
+     let pending = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info.clone() };
+     let pattern = Data::Locked { user: 0, keys: Keys::Pattern, checking: false };
+-    // Whole pages, the way a long screenshot shows them. The About page's
++    fn sample_plugins() -> Vec<PluginEntry> {
++    vec![
++        PluginEntry {
++            id: "sysinfo".into(),
++            name: "AERA SysInfo".into(),
++            detail: "Inspect live hardware, power, storage, boot, security, and device history data.".into(),
++            icon: PluginIcon::Info,
++            color: PluginColor::Blue,
++            installed: true,
++            payload: None,
++            dir: None,
++            version: "0.1.3".into(),
++            screenshot: String::new(),
++            manifest_url: String::new(),
++            install_url: String::new(),
++            package_size: 0,
++            package_sha256: String::new(),
++            manifest_words: None,
++        },
++        PluginEntry {
++            id: "browser".into(),
++            name: "Browser".into(),
++            detail: "Web".into(),
++            icon: PluginIcon::Globe,
++            color: PluginColor::Green,
++            installed: true,
++            payload: None,
++            dir: None,
++            version: String::new(),
++            screenshot: String::new(),
++            manifest_url: String::new(),
++            install_url: String::new(),
++            package_size: 0,
++            package_sha256: String::new(),
++            manifest_words: None,
++        },
++    ]
++}
++
++// Whole pages, the way a long screenshot shows them. The About page's
+     // field is drawn only on screen, so it appears among the moments below.
+-    let shots: [Shot; 12] = [
++    let shots: [Shot; 19] = [
+         ("01-decrypt-dark", Screen::Decrypt, true, &info, pattern, &[0, 3, 4, 5, 8]),
+         ("02-home-light", Screen::Home, false, &info, Data::Open, &[]),
+         ("03-home-dark-update-pending", Screen::Home, true, &pending, Data::Open, &[]),
+@@ -222,6 +262,13 @@ fn main() -> Result<()> {
+         ("05-settings-dark", Screen::Settings, true, &info, Data::Open, &[]),
+         ("06-reboot-dark", Screen::Reboot, true, &info, Data::Open, &[]),
+         ("07-wipe-light", Screen::Wipe, false, &info, Data::Open, &[]),
++        ("08-plugin-light", Screen::PlugIn, false, &info, Data::Open, &[]),
++        ("08-plugin-installed-light", Screen::PlugIn, false, &info, Data::Open, &[]),
++        ("08-plugin-store-light", Screen::PlugIn, false, &info, Data::Open, &[]),
++        ("08-plugin-detail-light", Screen::PlugInDetail, false, &info, Data::Open, &[]),
++        ("08-plugin-detail-noshot-light", Screen::PlugInDetail, false, &info, Data::Open, &[]),
++        ("08-plugin-dark", Screen::PlugIn, true, &info, Data::Open, &[]),
++        ("08-plugin-locked-light", Screen::PlugInLocked, false, &info, Data::Closed, &[]),
+         ("09-specs-light", Screen::Specs, false, &info, Data::Open, &[]),
+         ("10-specs-dark", Screen::Specs, true, &info, Data::Open, &[]),
+         ("11-install-light", Screen::Install, false, &info, Data::Open, &[]),
+@@ -234,6 +281,43 @@ fn main() -> Result<()> {
+         app.state.dark = dark;
+         app.state.data = data;
+         app.state.pattern = pattern.to_vec();
++        if name == "08-plugin-installed-light" {
++            app.state.plugins = sample_plugins();
++            app.state.plugin_tab = 1;
++        }
++        if name == "08-plugin-store-light" {
++            app.state.store = skyward_plugin::parse_catalog(
++                br#"{"schema":1,"plugins":[
++                    {"id":"mirror","name":"Skyward Mirror","version":"0.3.1","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/mirror.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"network","summary":"Control Skyward Recovery from a browser over Wi-Fi or USB."},
++                    {"id":"settings-backup","name":"Skyward Settings Backup","version":"0.2.1","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/backup.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"backup","summary":"Back up Skyward Recovery preferences."},
++                    {"id":"browser","name":"Skyward Browser","version":"1.5.6","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/browser.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"network","summary":"Browse the web directly in recovery."},
++                    {"id":"gallery","name":"Skyward Gallery","version":"1.0.0","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/gallery.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"multimedia","summary":"Browse photos and Skyward screenshots."},
++                    {"id":"doom","name":"Skyward Doom","version":"1.0.0","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/doom.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"games","summary":"Play Doom directly in Skyward Recovery."}
++                ]}"#,
++                "en",
++            )
++            .unwrap();
++        }
++        if name.starts_with("08-plugin-detail") {
++            let offers = skyward_plugin::parse_catalog(
++                br#"{"schema":1,"plugins":[{"id":"mirror","name":"Skyward Mirror","version":"0.3.1","description":"Control Skyward Recovery from a browser over Wi-Fi or USB.\n\nUse a browser on another device. USB launchers are available for Windows, Linux and macOS.","screenshot":"shots/mirror.png","category":"network","summary":"Remote control for Skyward Recovery."}]}"#,
++                "en",
++            )
++            .unwrap();
++            app.state.plugin_detail = Some(offers[0].clone());
++            let url = skyward_plugin::screenshot_url(&offers[0].screenshot);
++            app.state.plugin_shot = Some((url, if name.ends_with("noshot-light") {
++                PlugInShot::Missing
++            } else {
++                let mut art = Canvas::band(180, 100, 0..100, 0..180, skyward_ui::Rgba::rgb(0x21, 0x35, 0x5c));
++                art.fill_round_rect(12.0, 12.0, 156.0, 76.0, 12.0, skyward_ui::Rgba::rgb(0x6a, 0xb9, 0xff));
++                art.fill_round_rect(24.0, 26.0, 132.0, 12.0, 6.0, skyward_ui::Rgba::rgb(0xf6, 0xf8, 0xfc));
++                art.fill_round_rect(24.0, 48.0, 96.0, 8.0, 4.0, skyward_ui::Rgba::rgb(0xd7, 0xe5, 0xf7));
++                let mut png = Vec::new();
++                art.write_png(&mut png).unwrap();
++                PlugInShot::Ready(png)
++            }));
++        }
+         let path = out.join(format!("{name}.png"));
+         write_png(&path, &whole_page(&mut app, &fonts, info))?;
+         println!("wrote {}", path.display());
+diff --git a/crates/skyward-ui/Cargo.toml b/crates/skyward-ui/Cargo.toml
+index 0ce7fc4..48b55e6 100644
+--- a/crates/skyward-ui/Cargo.toml
++++ b/crates/skyward-ui/Cargo.toml
+@@ -31,8 +31,12 @@ serde_json = "1.0.154"
+ skyward-info = { path = "../skyward-info" }
+ skyward-install = { path = "../skyward-install" }
+ skyward-net = { path = "../skyward-net" }
++skyward-plugin = { path = "../skyward-plugin" }
++skyward-sys = { path = "../skyward-sys" }
+ skyward-systems = { path = "../skyward-systems" }
+ skyward-vab = { path = "../skyward-vab" }
++# The plug-in network path uses ureq through skyward-net's agent.
++ureq = { version = "=3.5.0", default-features = false }
+ # The icons are outlines written as SVG path data, as the stock Settings
+ # writes its own: filled by the nonzero or the even-odd rule, and stroked
+ # with round ends.
+diff --git a/crates/skyward-ui/locales/de.toml b/crates/skyward-ui/locales/de.toml
+index 127caa3..c8101fc 100644
+--- a/crates/skyward-ui/locales/de.toml
++++ b/crates/skyward-ui/locales/de.toml
+@@ -611,6 +611,39 @@ wipe = "Daten löschen"
+ relabel = "SELinux-Kontexte reparieren"
+ filesystems = "Dateisysteme"
+ 
++plug_in = "Plug-in"
++
++[plugin]
++hint = "Plug-ins suchen"
++store = "Geschaeft"
++installed = "Installiert"
++view = "Ansehen"
++none = "Keine Plug-ins gefunden"
++not_ready = "Details zu Plug-ins sind in diesem Build nicht verfuegbar"
++version = "Version {version}"
++permissions = "Berechtigungen: {permissions}"
++no_permissions = "Berechtigungen: keine"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Pluginbeschreibung wird geladen…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Es läuft kein Plug-in"
++[plugin_locked]
++title = "Daten nicht entschlüsselt"
++note = "Plug-ins brauchen den internen Speicher des Telefons. Öffne zuerst die Datenpartition auf der Seite „Entschlüsseln“."
++go = "Zum Entschlüsseln"
++
+ [home]
+ tap_to_see_why = "Für Details tippen"
+ no_second_system = "Kein Zweitsystem"
+diff --git a/crates/skyward-ui/locales/en.toml b/crates/skyward-ui/locales/en.toml
+index f0fdec6..3351e91 100644
+--- a/crates/skyward-ui/locales/en.toml
++++ b/crates/skyward-ui/locales/en.toml
+@@ -698,6 +698,39 @@ wipe = "Wipe data"
+ relabel = "Fix SELinux contexts"
+ filesystems = "Filesystems"
+ 
++plug_in = "Plug-in"
++
++[plugin]
++hint = "Search plug-ins"
++store = "Store"
++installed = "Installed"
++view = "View"
++none = "No plug-ins found"
++not_ready = "Plug-in details are not available in this build"
++version = "Version {version}"
++permissions = "Permissions: {permissions}"
++no_permissions = "Permissions: none"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Loading plug-in description…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "No plug-in is running"
++[plugin_locked]
++title = "Data not decrypted"
++note = "Plug-ins need the phone's internal storage. Open the data partition on the Decrypt page first."
++go = "Go to Decrypt"
++
+ [home]
+ # Under the word that the second system did not start.
+ tap_to_see_why = "Tap to see why"
+diff --git a/crates/skyward-ui/locales/es.toml b/crates/skyward-ui/locales/es.toml
+index bafa444..e6219f6 100644
+--- a/crates/skyward-ui/locales/es.toml
++++ b/crates/skyward-ui/locales/es.toml
+@@ -616,6 +616,39 @@ wipe = "Borrar datos"
+ relabel = "Corregir contextos SELinux"
+ filesystems = "Sistemas de archivos"
+ 
++plug_in = "Complemento"
++
++[plugin]
++hint = "Buscar complementos"
++store = "Tienda"
++installed = "Instalados"
++view = "Ver"
++none = "No hay complementos"
++not_ready = "Los detalles de complementos no estan disponibles en esta version"
++version = "Version {version}"
++permissions = "Permisos: {permissions}"
++no_permissions = "Permisos: ninguno"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Cargando la descripción del complemento…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "No hay ningún complemento en ejecución"
++[plugin_locked]
++title = "Datos sin descifrar"
++note = "Los complementos necesitan el almacenamiento interno del teléfono. Abre primero la partición de datos en la página de descifrado."
++go = "Ir a descifrar"
++
+ [home]
+ tap_to_see_why = "Toca para ver el motivo"
+ no_second_system = "Sin segundo sistema"
+diff --git a/crates/skyward-ui/locales/fr.toml b/crates/skyward-ui/locales/fr.toml
+index d54f770..2f3684b 100644
+--- a/crates/skyward-ui/locales/fr.toml
++++ b/crates/skyward-ui/locales/fr.toml
+@@ -616,6 +616,39 @@ wipe = "Effacer les données"
+ relabel = "Corriger les contextes SELinux"
+ filesystems = "Systèmes de fichiers"
+ 
++plug_in = "Extension"
++
++[plugin]
++hint = "Rechercher des extensions"
++store = "Boutique"
++installed = "Installees"
++view = "Voir"
++none = "Aucune extension trouvee"
++not_ready = "Les details des extensions ne sont pas disponibles dans cette version"
++version = "Version {version}"
++permissions = "Autorisations : {permissions}"
++no_permissions = "Autorisations : aucune"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Chargement de la description du module…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Aucune extension n'est en cours d'exécution"
++[plugin_locked]
++title = "Données non déchiffrées"
++note = "Les extensions ont besoin du stockage interne du téléphone. Ouvrez d'abord la partition de données sur la page de déchiffrement."
++go = "Aller au déchiffrement"
++
+ [home]
+ tap_to_see_why = "Appuyez pour voir pourquoi"
+ no_second_system = "Aucun second système"
+diff --git a/crates/skyward-ui/locales/id.toml b/crates/skyward-ui/locales/id.toml
+index 9eb98ab..f133db5 100644
+--- a/crates/skyward-ui/locales/id.toml
++++ b/crates/skyward-ui/locales/id.toml
+@@ -606,6 +606,39 @@ wipe = "Hapus data"
+ relabel = "Perbaiki konteks SELinux"
+ filesystems = "Sistem file"
+ 
++plug_in = "Plug-in"
++
++[plugin]
++hint = "Cari plug-in"
++store = "Toko"
++installed = "Terpasang"
++view = "Lihat"
++none = "Plug-in tidak ditemukan"
++not_ready = "Detail plug-in tidak tersedia di versi ini"
++version = "Version {version}"
++permissions = "Izin: {permissions}"
++no_permissions = "Izin: tidak ada"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Memuat deskripsi plugin…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Tidak ada plug-in yang berjalan"
++[plugin_locked]
++title = "Data belum didekripsi"
++note = "Plug-in memerlukan penyimpanan internal ponsel. Buka partisi data di halaman Dekripsi terlebih dahulu."
++go = "Buka Dekripsi"
++
+ [home]
+ tap_to_see_why = "Ketuk untuk lihat sebabnya"
+ no_second_system = "Tidak ada sistem kedua"
+diff --git a/crates/skyward-ui/locales/it.toml b/crates/skyward-ui/locales/it.toml
+index 519d6e3..a9a1e8b 100644
+--- a/crates/skyward-ui/locales/it.toml
++++ b/crates/skyward-ui/locales/it.toml
+@@ -616,6 +616,39 @@ wipe = "Cancella dati"
+ relabel = "Correggi contesti SELinux"
+ filesystems = "File system"
+ 
++plug_in = "Plugin"
++
++[plugin]
++hint = "Cerca plugin"
++store = "Negozio"
++installed = "Installati"
++view = "Vedi"
++none = "Nessun plugin trovato"
++not_ready = "I dettagli dei plugin non sono disponibili in questa versione"
++version = "Version {version}"
++permissions = "Autorizzazioni: {permissions}"
++no_permissions = "Autorizzazioni: nessuna"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Caricamento della descrizione del plugin…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Nessun plugin in esecuzione"
++[plugin_locked]
++title = "Dati non decrittografati"
++note = "I plugin necessitano della memoria interna del telefono. Apri prima la partizione dati nella pagina di decrittazione."
++go = "Vai a decrittazione"
++
+ [home]
+ tap_to_see_why = "Tocca per vedere il motivo"
+ no_second_system = "Nessun secondo sistema"
+diff --git a/crates/skyward-ui/locales/ja.toml b/crates/skyward-ui/locales/ja.toml
+index 1c057b5..19f6b8b 100644
+--- a/crates/skyward-ui/locales/ja.toml
++++ b/crates/skyward-ui/locales/ja.toml
+@@ -606,6 +606,39 @@ wipe = "データを消去"
+ relabel = "SELinux コンテキストを修復"
+ filesystems = "ファイルシステム"
+ 
++plug_in = "プラグイン"
++
++[plugin]
++hint = "プラグインを検索"
++store = "ストア"
++installed = "インストール済み"
++view = "表示"
++none = "プラグインが見つかりません"
++not_ready = "このビルドではプラグインの詳細は利用できません"
++version = "Version {version}"
++permissions = "権限: {permissions}"
++no_permissions = "権限: なし"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "プラグインの説明を読み込み中…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "実行中のプラグインはありません"
++[plugin_locked]
++title = "データが復号されていません"
++note = "プラグインには端末の内部ストレージが必要です。まず「復号」ページで data パーティションを開いてください。"
++go = "復号へ移動"
++
+ [home]
+ tap_to_see_why = "タップして原因を表示"
+ no_second_system = "セカンドシステムなし"
+diff --git a/crates/skyward-ui/locales/pl.toml b/crates/skyward-ui/locales/pl.toml
+index cdcd94d..d378984 100644
+--- a/crates/skyward-ui/locales/pl.toml
++++ b/crates/skyward-ui/locales/pl.toml
+@@ -621,6 +621,39 @@ wipe = "Czyszczenie danych"
+ relabel = "Konteksty SELinux"
+ filesystems = "Systemy plików"
+ 
++plug_in = "Dodatek"
++
++[plugin]
++hint = "Szukaj dodatkow"
++store = "Sklep"
++installed = "Zainstalowane"
++view = "Zobacz"
++none = "Nie znaleziono dodatkow"
++not_ready = "Szczegoly dodatkow nie sa dostepne w tej wersji"
++version = "Version {version}"
++permissions = "Uprawnienia: {permissions}"
++no_permissions = "Uprawnienia: brak"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Ładowanie opisu wtyczki…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Żaden dodatek nie jest uruchomiony"
++[plugin_locked]
++title = "Dane nie są odszyfrowane"
++note = "Dodatki potrzebują pamięci wewnętrznej telefonu. Najpierw otwórz partycję danych na stronie odszyfrowywania."
++go = "Przejdź do odszyfrowania"
++
+ [home]
+ tap_to_see_why = "Kliknij, aby poznać powód"
+ no_second_system = "Brak drugiego systemu"
+diff --git a/crates/skyward-ui/locales/pt-BR.toml b/crates/skyward-ui/locales/pt-BR.toml
+index 72a1107..9d51695 100644
+--- a/crates/skyward-ui/locales/pt-BR.toml
++++ b/crates/skyward-ui/locales/pt-BR.toml
+@@ -616,6 +616,39 @@ wipe = "Limpar dados"
+ relabel = "Corrigir contextos SELinux"
+ filesystems = "Sistemas de arquivos"
+ 
++plug_in = "Plug-in"
++
++[plugin]
++hint = "Buscar plug-ins"
++store = "Loja"
++installed = "Instalados"
++view = "Ver"
++none = "Nenhum plug-in encontrado"
++not_ready = "Os detalhes dos plug-ins nao estao disponiveis nesta versao"
++version = "Version {version}"
++permissions = "Permissões: {permissions}"
++no_permissions = "Permissões: nenhuma"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Carregando a descrição do plugin…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Nenhum plug-in está em execução"
++[plugin_locked]
++title = "Dados não descriptografados"
++note = "Os plug-ins precisam do armazenamento interno do telefone. Abra primeiro a partição de dados na página de descriptografia."
++go = "Ir para descriptografia"
++
+ [home]
+ tap_to_see_why = "Toque para ver o motivo"
+ no_second_system = "Nenhum segundo sistema"
+diff --git a/crates/skyward-ui/locales/ru.toml b/crates/skyward-ui/locales/ru.toml
+index b215751..a086cd9 100644
+--- a/crates/skyward-ui/locales/ru.toml
++++ b/crates/skyward-ui/locales/ru.toml
+@@ -621,6 +621,39 @@ wipe = "Очистка данных"
+ relabel = "Исправить контексты SELinux"
+ filesystems = "Файловые системы"
+ 
++plug_in = "Плагин"
++
++[plugin]
++hint = "Поиск плагинов"
++store = "Магазин"
++installed = "Установлены"
++view = "Просмотр"
++none = "Плагины не найдены"
++not_ready = "Подробности плагинов недоступны в этой версии"
++version = "Version {version}"
++permissions = "Разрешения: {permissions}"
++no_permissions = "Разрешения: нет"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Загрузка описания плагина…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Плагин не запущен"
++[plugin_locked]
++title = "Данные не расшифрованы"
++note = "Плагинам нужно внутреннее хранилище телефона. Сначала откройте раздел данных на странице расшифровки."
++go = "Перейти к расшифровке"
++
+ [home]
+ tap_to_see_why = "Нажмите, чтобы узнать причину"
+ no_second_system = "Второй системы нет"
+diff --git a/crates/skyward-ui/locales/tr.toml b/crates/skyward-ui/locales/tr.toml
+index 675142c..1f8bea4 100644
+--- a/crates/skyward-ui/locales/tr.toml
++++ b/crates/skyward-ui/locales/tr.toml
+@@ -611,6 +611,39 @@ wipe = "Verileri temizle"
+ relabel = "SELinux bağlamlarını düzelt"
+ filesystems = "Dosya sistemleri"
+ 
++plug_in = "Eklenti"
++
++[plugin]
++hint = "Eklenti ara"
++store = "Magaza"
++installed = "Yuklu"
++view = "Goruntule"
++none = "Eklenti bulunamadi"
++not_ready = "Bu derlemede eklenti ayrintilari kullanilamiyor"
++version = "Version {version}"
++permissions = "İzinler: {permissions}"
++no_permissions = "İzinler: yok"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Eklenti açıklaması yükleniyor…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Çalışan eklenti yok"
++[plugin_locked]
++title = "Veriler şifrelenmedi"
++note = "Eklentiler telefonun dahili depolamasını gerektirir. Önce Şifre Çözme sayfasında veri bölümünü açın."
++go = "Şifre Çözme'ye git"
++
+ [home]
+ tap_to_see_why = "Nedenini görmek için dokunun"
+ no_second_system = "İkinci sistem yok"
+diff --git a/crates/skyward-ui/locales/uk.toml b/crates/skyward-ui/locales/uk.toml
+index 8c06fde..f4fe5ae 100644
+--- a/crates/skyward-ui/locales/uk.toml
++++ b/crates/skyward-ui/locales/uk.toml
+@@ -621,6 +621,39 @@ wipe = "Очищення даних"
+ relabel = "Виправлення контекстів SELinux"
+ filesystems = "Файлові системи"
+ 
++plug_in = "Плагін"
++
++[plugin]
++hint = "Пошук плагінів"
++store = "Магазин"
++installed = "Встановлені"
++view = "Перегляд"
++none = "Плагінів не знайдено"
++not_ready = "Деталі плагінів недоступні у цій версії"
++version = "Version {version}"
++permissions = "Дозволи: {permissions}"
++no_permissions = "Дозволи: немає"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Завантаження опису плагіна…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Плагін не запущено"
++[plugin_locked]
++title = "Дані не розшифровані"
++note = "Плагіни потребують внутрішнього сховища телефону. Спочатку відкрийте розділ даних на сторінці розшифрування."
++go = "Перейти до розшифрування"
++
+ [home]
+ tap_to_see_why = "Торкніться, щоб побачити причину"
+ no_second_system = "Другої системи немає"
+diff --git a/crates/skyward-ui/locales/vi.toml b/crates/skyward-ui/locales/vi.toml
+index f020627..1ca1ef9 100644
+--- a/crates/skyward-ui/locales/vi.toml
++++ b/crates/skyward-ui/locales/vi.toml
+@@ -611,6 +611,39 @@ wipe = "Xóa dữ liệu"
+ relabel = "Sửa ngữ cảnh SELinux"
+ filesystems = "Hệ thống tệp"
+ 
++plug_in = "Tien ich"
++
++[plugin]
++hint = "Tim tien ich"
++store = "Cua hang"
++installed = "Da cai dat"
++view = "Xem"
++none = "Khong tim thay tien ich"
++not_ready = "Chi tiet tien ich khong co trong ban dung nay"
++version = "Version {version}"
++permissions = "Quyền: {permissions}"
++no_permissions = "Quyền: không có"
++screenshot = "Screenshot"
++description = "Description"
++loading_shot = "Loading screenshot…"
++loading_manifest = "Đang tải mô tả plugin…"
++no_shot = "No screenshot available"
++install = "Install"
++uninstall = "Uninstall"
++install_invalid = "The store has no install details for this plug-in"
++installed_ok = "Plug-in installed"
++uninstalled_ok = "Plug-in uninstalled"
++install_failed = "Could not install: {why}"
++uninstall_failed = "Could not uninstall: {why}"
++install_progress = "Installing {percent}%"
++
++
++runtime_empty = "Không có tiện ích nào đang chạy"
++[plugin_locked]
++title = "Dữ liệu chưa được giải mã"
++note = "Tiện ích cần bộ nhớ trong của điện thoại. Trước tiên hãy mở phân vùng dữ liệu trên trang Giải mã."
++go = "Đến Giải mã"
++
+ [home]
+ tap_to_see_why = "Nhấn để xem lý do"
+ no_second_system = "Chưa có hệ thống thứ hai"
+diff --git a/crates/skyward-ui/locales/zh-Hans.toml b/crates/skyward-ui/locales/zh-Hans.toml
+index f788ebf..f867146 100644
+--- a/crates/skyward-ui/locales/zh-Hans.toml
++++ b/crates/skyward-ui/locales/zh-Hans.toml
+@@ -606,6 +606,39 @@ wipe = "清除数据"
+ relabel = "修复 SELinux 上下文"
+ filesystems = "文件系统"
+ 
++plug_in = "插件"
++
++[plugin]
++hint = "搜索插件"
++store = "商店"
++installed = "已安装"
++view = "查看"
++none = "找不到插件"
++not_ready = "此版本暂不提供插件详情"
++version = "版本 {version}"
++permissions = "权限：{permissions}"
++no_permissions = "权限：无"
++screenshot = "截图"
++description = "描述"
++loading_shot = "正在加载截图…"
++loading_manifest = "正在加载插件描述…"
++no_shot = "没有可用的截图"
++install = "安装"
++uninstall = "卸载"
++install_invalid = "商店没有提供这个插件的安装信息"
++installed_ok = "插件已安装"
++uninstalled_ok = "插件已卸载"
++install_failed = "安装失败：{why}"
++uninstall_failed = "卸载失败：{why}"
++install_progress = "正在安装 {percent}%"
++
++
++runtime_empty = "没有正在运行的插件"
++[plugin_locked]
++title = "数据尚未解密"
++note = "插件需要读取手机内部存储，请先到解密页面完成 data 分区解密。"
++go = "前往解密"
++
+ [home]
+ tap_to_see_why = "点按查看原因"
+ no_second_system = "未安装第二系统"
+diff --git a/crates/skyward-ui/locales/zh-Hant.toml b/crates/skyward-ui/locales/zh-Hant.toml
+index e6d2020..f2ec7f1 100644
+--- a/crates/skyward-ui/locales/zh-Hant.toml
++++ b/crates/skyward-ui/locales/zh-Hant.toml
+@@ -606,6 +606,39 @@ wipe = "清除資料"
+ relabel = "修復 SELinux 上下文"
+ filesystems = "檔案系統"
+ 
++plug_in = "外掛"
++
++[plugin]
++hint = "搜尋外掛"
++store = "商店"
++installed = "已安裝"
++view = "查看"
++none = "找不到外掛"
++not_ready = "此版本暫不提供外掛詳情"
++version = "版本 {version}"
++permissions = "權限：{permissions}"
++no_permissions = "權限：無"
++screenshot = "截圖"
++description = "描述"
++loading_shot = "正在載入截圖…"
++loading_manifest = "正在載入外掛描述…"
++no_shot = "沒有可用的截圖"
++install = "安裝"
++uninstall = "解除安裝"
++install_invalid = "商店沒有提供這個外掛的安裝資訊"
++installed_ok = "外掛已安裝"
++uninstalled_ok = "外掛已解除安裝"
++install_failed = "安裝失敗：{why}"
++uninstall_failed = "解除安裝失敗：{why}"
++install_progress = "正在安裝 {percent}%"
++
++
++runtime_empty = "沒有正在執行的外掛"
++[plugin_locked]
++title = "資料尚未解密"
++note = "外掛需要讀取手機內部儲存空間，請先到解密頁面完成 data 分區解密。"
++go = "前往解密"
++
+ [home]
+ tap_to_see_why = "點按查看原因"
+ no_second_system = "未安裝第二系統"
+diff --git a/crates/skyward-ui/src/app/act.rs b/crates/skyward-ui/src/app/act.rs
+index 1bb2ea0..0aed594 100644
+--- a/crates/skyward-ui/src/app/act.rs
++++ b/crates/skyward-ui/src/app/act.rs
+@@ -22,6 +22,96 @@ impl App {
+                 }
+                 return self.arrive_at(s);
+             }
++            Action::PlugInSearch => {
++                self.state.plugin_focused = true;
++                self.state.layer = Layer::Letters;
++                self.refresh();
++            }
++            Action::ClearPlugInSearch => {
++                self.state.plugin_search.clear();
++                self.edits += 1;
++                self.refresh();
++            }
++            Action::PlugInTab(tab) => {
++                let changed = self.state.plugin_tab != tab;
++                self.state.plugin_tab = tab;
++                self.refresh();
++                if changed && tab == skyward_plugin::Tab::Store.index() {
++                    return vec![Effect::FetchCatalog];
++                }
++            }
++            Action::PlugInView(index) => {
++                // Take what is already known of the installed plug-ins into
++                // the lists before a row is read from either of them.
++                self.mark_store_installed();
++                let tab = skyward_plugin::Tab::from_index(self.state.plugin_tab);
++                let shown = skyward_plugin::visible(tab, &self.state.plugin_search, &self.state.store, &self.state.plugins);
++                if tab == skyward_plugin::Tab::Store {
++                    // The store's list holds words and a screenshot; the
++                    // detail page reads it while the download runs apart
++                    // from the UI's own loop.
++                    let Some(offer) = shown.get(index).cloned() else {
++                        return Vec::new();
++                    };
++                    self.state.plugin_detail = Some(offer.clone());
++                    let url = skyward_plugin::screenshot_url(&offer.screenshot);
++                    self.state.plugin_shot = if url.is_empty() {
++                        None
++                    } else {
++                        Some((url.clone(), PlugInShot::Loading))
++                    };
++                    self.open(Screen::PlugInDetail);
++                    self.refresh();
++                    // Look on the phone first, so the button says Uninstall
++                    // the moment the page opens for an installed plug-in.
++                    let mut effects = vec![Effect::CheckPlugInInstalled { id: offer.id.clone() }];
++                    if !url.is_empty() {
++                        effects.push(Effect::FetchScreenshot { url });
++                    }
++                    // The detail page's words come from the plug-in's own
++                    // `plugin.json`, not from the store's catalogue.
++                    if !offer.manifest_url.is_empty() {
++                        effects.push(Effect::FetchManifest { id: offer.id.clone(), url: offer.manifest_url.clone() });
++                    }
++                    return effects;
++                }
++                let path = shown.get(index).and_then(|p| p.runtime_path());
++                match path.map(|at| crate::plugin_runtime::load(&at)) {
++                    Some(Ok(())) => {
++                        self.open(Screen::PlugInRuntime);
++                        return self.arrive_at(Screen::PlugInRuntime);
++                    }
++                    Some(Err(why)) => self.say(&why, now),
++                    None => self.say(l.pick(texts::plugin::NOT_READY), now),
++                }
++            }
++            Action::PlugInInstall => {
++                let Some(offer) = self.state.plugin_detail.clone() else {
++                    return Vec::new();
++                };
++                if self.state.plugin_install.is_some() || offer.installed || !skyward_plugin::safe_id(&offer.id)
++                    || offer.install_url.is_empty() || offer.package_size == 0 || offer.package_sha256.is_empty()
++                {
++                    self.say(l.pick(texts::plugin::INSTALL_INVALID), now);
++                    return Vec::new();
++                }
++                self.plugin_install_progress(0);
++                return vec![Effect::InstallPlugIn {
++                    id: offer.id,
++                    url: offer.install_url,
++                    size: offer.package_size,
++                    sha256: offer.package_sha256,
++                }];
++            }
++            Action::PlugInUninstall => {
++                let Some(offer) = self.state.plugin_detail.clone() else {
++                    return Vec::new();
++                };
++                if !offer.installed || !skyward_plugin::safe_id(&offer.id) {
++                    return Vec::new();
++                }
++                return vec![Effect::UninstallPlugIn { id: offer.id }];
++            }
+             Action::OpenData => return self.open_data(),
+             Action::Skip => {
+                 if self.stack.len() > self.min_stack() {
+@@ -701,6 +791,7 @@ impl App {
+     pub(super) fn typing(&mut self) -> Option<&mut Line> {
+         Some(match self.screen() {
+             Screen::Search => &mut self.state.search,
++            Screen::PlugIn => &mut self.state.plugin_search,
+             Screen::Editor => return self.state.editor.as_mut().and_then(Editor::bar_field),
+             Screen::Rename | Screen::NewFolder | Screen::NewFile => &mut self.state.new_name,
+             Screen::WlanPassword => &mut self.state.password,
+@@ -901,6 +992,7 @@ impl App {
+                         }
+                     }
+                 }
++                Screen::PlugIn | Screen::PlugInLocked | Screen::PlugInRuntime | Screen::PlugInDetail => {}
+                 other => unreachable!("{other:?} shows no keyboard"),
+             },
+         }
+@@ -1074,6 +1166,209 @@ mod tests {
+     use super::*;
+     use crate::app::testing::*;
+ 
++    #[test]
++    fn the_home_page_opens_the_plug_in_page_above_advanced() {
++        let (f, i) = (fonts(), info());
++        let mut app = App::new(Screen::Home, W, H, PPD);
++        app.state.data = Data::Open;
++        let hits = app.frame(&f, &i).hits.clone();
++        let plug = hits.iter().find(|h| h.action == Action::Open(Screen::PlugIn)).expect("a plug-in row").rect;
++        let advanced = hits.iter().find(|h| h.action == Action::Open(Screen::Advanced)).expect("an advanced row").rect;
++        assert!(plug.y + plug.h <= advanced.y, "the plug-in row sits above Advanced");
++        tap_at(&mut app, &f, &i, Action::Open(Screen::PlugIn), 1000);
++        assert_eq!(app.screen(), Screen::PlugIn);
++    }
++
++    #[test]
++    fn the_home_page_sends_a_locked_phone_to_the_plug_in_notice() {
++        let (f, i) = (fonts(), info());
++        let mut app = App::new(Screen::Home, W, H, PPD);
++        assert!(!app.state.data.storage_open());
++        let hits = app.frame(&f, &i).hits.clone();
++        assert!(hits.iter().any(|h| h.action == Action::Open(Screen::PlugInLocked)), "the row opens the notice");
++        tap_at(&mut app, &f, &i, Action::Open(Screen::PlugInLocked), 1000);
++        assert_eq!(app.screen(), Screen::PlugInLocked);
++        tap(&mut app, &f, &i, Action::Open(Screen::Decrypt));
++        assert_eq!(app.screen(), Screen::Decrypt);
++    }
++
++    #[test]
++    fn the_plug_in_page_takes_a_search_and_a_tab() {
++        let (f, i) = (fonts(), info());
++        let mut app = App::new(Screen::PlugIn, W, H, PPD);
++        tap(&mut app, &f, &i, Action::PlugInSearch);
++        assert!(app.state.plugin_focused, "the field takes the keyboard");
++        tap(&mut app, &f, &i, Action::Type(Cap::Char('f')));
++        assert_eq!(app.state.plugin_search, "f");
++        tap(&mut app, &f, &i, Action::PlugInTab(1));
++        assert_eq!(app.state.plugin_tab, 1, "the installed list is chosen");
++        tap(&mut app, &f, &i, Action::ClearPlugInSearch);
++        assert!(app.state.plugin_search.is_empty());
++    }
++
++    #[test]
++    fn the_store_tab_fetches_the_list_and_draws_what_it_brought() {
++        let (f, i) = (fonts(), info());
++        let mut app = App::new(Screen::Home, W, H, PPD);
++        app.state.data = Data::Open;
++        let opening = tap(&mut app, &f, &i, Action::Open(Screen::PlugIn));
++        assert!(opening.contains(&Effect::FetchCatalog), "opening on the store tab asks for the list");
++
++        tap(&mut app, &f, &i, Action::PlugInTab(1));
++        assert!(app.act(Action::PlugInTab(1), 1000).is_empty(), "staying on a tab asks nothing");
++        assert_eq!(app.act(Action::PlugInTab(0), 1000), vec![Effect::FetchCatalog]);
++
++        let offers = skyward_plugin::parse_catalog(
++            br#"{"schema":1,"plugins":[{"id":"mirror","name":"Skyward Mirror","version":"1.0","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/mirror.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"network","summary":"Remote control."}]}"#,
++            "en",
++        )
++        .unwrap();
++        app.set_store(offers);
++        let rows = skyward_plugin::visible(skyward_plugin::Tab::Store, "", &app.state.store, &app.state.plugins);
++        assert_eq!(rows.len(), 1);
++        assert_eq!(rows[0].name, "Skyward Mirror");
++        assert!(app.frame(&f, &i).hits.len() > 2, "the offer is a tappable row");
++    }
++
++    #[test]
++    fn a_store_offer_opens_its_details_and_waits_for_the_screenshot_off_the_loop() {
++        let (f, i) = (fonts(), info());
++        let mut app = App::new(Screen::Home, W, H, PPD);
++        app.state.data = Data::Open;
++        tap(&mut app, &f, &i, Action::Open(Screen::PlugIn));
++        let offers = skyward_plugin::parse_catalog(
++            br#"{"schema":1,"plugins":[{"id":"mirror","name":"Skyward Mirror","version":"1.2.3","screenshot":"shots/mirror.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/mirror.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"network","summary":"Remote control."}]}"#,
++            "en",
++        )
++        .unwrap();
++        app.set_store(offers);
++
++        let fx = app.act(Action::PlugInView(0), 1000);
++        let url = skyward_plugin::screenshot_url("shots/mirror.png");
++        assert_eq!(
++            fx,
++            vec![
++                Effect::CheckPlugInInstalled { id: "mirror".into() },
++                Effect::FetchScreenshot { url: url.clone() },
++                Effect::FetchManifest { id: "mirror".into(), url: "https://example.test/manifest.json".into() },
++            ]
++        );
++        assert_eq!(app.screen(), Screen::PlugInDetail);
++        let detail = app.state.plugin_detail.as_ref().expect("the offer is shown");
++        assert_eq!(detail.version, "1.2.3");
++        assert_eq!(detail.manifest_words, None);
++        assert_eq!(app.state.plugin_shot.as_ref().unwrap().1, PlugInShot::Loading);
++
++        // The plug-in's own manifest fills the page's words when it arrives.
++        let words = skyward_plugin::ManifestWords {
++            summary: "Remote summary".into(),
++            description: "Remote description".into(),
++            permissions: vec!["display".into(), "network".into()],
++        };
++        app.set_plugin_manifest("mirror", words.clone());
++        assert_eq!(app.state.plugin_detail.as_ref().unwrap().manifest_words, Some(words.clone()));
++        assert_eq!(app.state.store[0].manifest_words, Some(words));
++
++        // An answer for another plug-in, or one that failed, cannot draw
++        // on this page; the failed one leaves the default picture showing.
++        app.set_plugin_shot("https://example.test/other.png".into(), Ok(vec![1, 2, 3]));
++        assert_eq!(app.state.plugin_shot.as_ref().unwrap().1, PlugInShot::Loading);
++        app.set_plugin_shot(url.clone(), Err("404".into()));
++        assert_eq!(app.state.plugin_shot.as_ref().unwrap().1, PlugInShot::Missing);
++        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::PlugInInstall));
++
++        app.set_plugin_shot(url.clone(), Ok(vec![4, 5, 6]));
++        assert_eq!(app.state.plugin_shot.as_ref().unwrap().1, PlugInShot::Ready(vec![4, 5, 6]));
++        app.act(Action::Back, 1000);
++        assert_eq!(app.screen(), Screen::PlugIn);
++        assert!(app.state.plugin_detail.is_none());
++        assert!(app.state.plugin_shot.is_none());
++    }
++
++    /// Looking on the phone as the detail page opens decides the button:
++    /// an installed offer gets Uninstall, and tapping it asks only for the
++    /// folder to be taken away.
++    #[test]
++    fn an_installed_store_offer_opens_with_an_uninstall_button() {
++        let (f, i) = (fonts(), info());
++        let mut app = App::new(Screen::Home, W, H, PPD);
++        app.state.data = Data::Open;
++        app.set_store(
++            skyward_plugin::parse_catalog(
++                br#"{"schema":1,"plugins":[{"id":"mirror","name":"Skyward Mirror","version":"1.2.3","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/mirror.zip","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"network","summary":"Remote control."}]}"#,
++                "en",
++            )
++            .unwrap(),
++        );
++        let fx = app.act(Action::PlugInView(0), 1000);
++        assert_eq!(
++            fx,
++            vec![
++                Effect::CheckPlugInInstalled { id: "mirror".into() },
++                Effect::FetchScreenshot { url: skyward_plugin::screenshot_url("default.png") },
++                Effect::FetchManifest { id: "mirror".into(), url: "https://example.test/manifest.json".into() },
++            ],
++            "the page checks the phone before it draws a button"
++        );
++        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::PlugInInstall), "Install until the phone answers");
++
++        app.set_plugin_installed("mirror", true);
++        assert!(app.state.plugin_detail.as_ref().unwrap().installed);
++        assert!(app.state.store[0].installed, "the store list follows the answer");
++        assert_eq!(app.state.plugins.len(), 1, "and so does the installed list");
++        let hits = app.frame(&f, &i).hits.clone();
++        assert!(hits.iter().any(|h| h.action == Action::PlugInUninstall));
++        assert!(hits.iter().all(|h| h.action != Action::PlugInInstall));
++        assert_eq!(app.act(Action::PlugInUninstall, 1000), vec![Effect::UninstallPlugIn { id: "mirror".into() }]);
++
++        // The folder gone, the button offers the install again.
++        app.set_plugin_installed("mirror", false);
++        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::PlugInInstall));
++    }
++
++    #[test]
++    fn installing_a_store_offer_reports_progress_and_then_offers_uninstall() {
++        let (f, i) = (fonts(), info());
++        let mut app = App::new(Screen::Home, W, H, PPD);
++        app.state.data = Data::Open;
++        app.set_store(
++            skyward_plugin::parse_catalog(
++                br#"{"schema":1,"plugins":[{"id":"sample","name":"Sample","version":"1.0","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/sample.zip","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"tools","summary":"Sample."}]}"#,
++                "en",
++            )
++            .unwrap(),
++        );
++        app.act(Action::PlugInView(0), 1000);
++        assert_eq!(app.screen(), Screen::PlugInDetail);
++
++        let asked = app.act(Action::PlugInInstall, 1000);
++        assert_eq!(
++            asked,
++            vec![Effect::InstallPlugIn {
++                id: "sample".into(),
++                url: "https://example.test/sample.zip".into(),
++                size: 1234,
++                sha256: "0000000000000000000000000000000000000000000000000000000000000000".into(),
++            }],
++            "the install asks for the package the store described"
++        );
++        assert!(app.state.plugin_install.is_some());
++        assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::PlugInInstall), "the button shows progress, not a second install");
++
++        app.plugin_install_progress(42);
++        assert_eq!(app.state.plugin_install, Some(PlugInInstall::Downloading { percent: 42 }));
++        app.plugin_install_done("sample", None, 2000);
++        assert!(app.state.plugin_install.is_none(), "the progress ends with the install");
++
++        let mut installed = app.state.store[0].clone();
++        installed.installed = true;
++        app.set_plugins(vec![installed]);
++        assert!(app.state.plugin_detail.as_ref().unwrap().installed);
++        assert_eq!(app.act(Action::PlugInUninstall, 3000), vec![Effect::UninstallPlugIn { id: "sample".into() }]);
++        app.plugin_uninstall_done("sample", None, 4000);
++        assert!(!app.state.plugin_detail.as_ref().unwrap().installed);
++    }
++
+     #[test]
+     fn search_finds_by_pinyin_typed_on_its_own_keyboard() {
+         let (f, i) = (fonts(), info());
+diff --git a/crates/skyward-ui/src/app/draw.rs b/crates/skyward-ui/src/app/draw.rs
+index 7536add..118b45c 100644
+--- a/crates/skyward-ui/src/app/draw.rs
++++ b/crates/skyward-ui/src/app/draw.rs
+@@ -813,6 +813,10 @@ mod tests {
+             Screen::Backup,
+             Screen::Restore,
+             Screen::Advanced,
++            Screen::PlugIn,
++            Screen::PlugInLocked,
++            Screen::PlugInRuntime,
++            Screen::PlugInDetail,
+             Screen::Files,
+             Screen::Terminal,
+             Screen::Language,
+@@ -1027,4 +1031,47 @@ mod tests {
+         assert!(app.morph.is_none());
+         assert_eq!(top(&screen), Some(home.ceil()));
+     }
++
++    /// A plug-in list taller than the panel makes a canvas taller than one
++    /// screen, so the rest scrolls into view instead of being clipped away.
++    #[test]
++    fn a_long_plug_in_list_grows_the_page_so_it_can_scroll() {
++        let (f, i) = (fonts(), info());
++        let mut state = State::default();
++        let offers: Vec<String> = (0..20)
++            .map(|k| {
++                format!(
++                    "{{\"id\":\"p{k}\",\"name\":\"Plug-in {k}\",\"version\":\"1.0\",\"screenshot\":\"default.png\",\"manifest_url\":\"https://example.test/manifest.json\",\"package_url\":\"https://example.test/p{k}.aerap\",\"package_size\":1234,\"package_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"category\":\"tools\",\"summary\":\"A longer summary that takes up another line on the page.\"}}"
++                )
++            })
++            .collect();
++        let raw = format!("{{\"schema\":1,\"plugins\":[{}]}}", offers.join(","));
++        state.store = skyward_plugin::parse_catalog(raw.as_bytes(), "en").unwrap();
++        let t = Theme::light(W, H, PPD);
++        let cx = Ctx { t: &t, f: &f, info: &i, state: &state, term: None, band: None };
++        let page = pages::render(Screen::PlugIn, &cx);
++        assert!(page.canvas.h > H, "twenty plug-ins must make the page scroll, not clip at one screen");
++        assert!(page.hits.len() >= 20, "every plug-in stays reachable below the fold");
++    }
++
++    /// A detail page ends just below its content: no empty canvas left to
++    /// scroll the words out of view into.
++    #[test]
++    fn a_plug_in_detail_ends_at_its_content() {
++        let (f, i) = (fonts(), info());
++        let mut state = State::default();
++        state.plugin_detail = skyward_plugin::parse_catalog(
++            br#"{"schema":1,"plugins":[{"id":"mirror","name":"Mirror","version":"1.0","screenshot":"default.png","manifest_url":"https://example.test/manifest.json","package_url":"https://example.test/mirror.aerap","package_size":1234,"package_sha256":"0000000000000000000000000000000000000000000000000000000000000000","category":"network","summary":"Short."}]}"#,
++            "en",
++        )
++        .unwrap()
++        .pop();
++        let short = 1200;
++        let t = Theme::light(W, short, PPD);
++        let cx = Ctx { t: &t, f: &f, info: &i, state: &state, term: None, band: None };
++        let page = pages::render(Screen::PlugInDetail, &cx);
++        assert!(page.canvas.h < short * 3, "the detail page must be trimmed to its content, not left three screens tall");
++        assert!(page.canvas.h >= short, "and never shorter than the panel");
++    }
++
+ }
+diff --git a/crates/skyward-ui/src/app/input.rs b/crates/skyward-ui/src/app/input.rs
+index cfa72b6..44cbf33 100644
+--- a/crates/skyward-ui/src/app/input.rs
++++ b/crates/skyward-ui/src/app/input.rs
+@@ -44,6 +44,36 @@ impl App {
+             }
+             return Vec::new();
+         }
++        // A plug-in owns the touches inside its rectangle, and the lift of
++        // the finger that landed there. The title strip above it stays the
++        // recovery's: a tap on its `<` goes back, though letting go there
++        // sends the plug-in nothing. A second finger inside the rectangle
++        // is neither the plug-in's nor the page's while the first is held.
++        if self.screen() == Screen::PlugInRuntime {
++            let m = self.theme().m;
++            let (ox, oy) = (m.margin, crate::plugin_runtime::content_top(&self.theme()));
++            let event = match ev {
++                Touch::Down(finger, x, y) if y >= oy && self.plugin_touch.is_none() => {
++                    self.plugin_touch = Some(finger);
++                    Some(skyward_plugin::abi::TouchEvent { kind: 0, x: x - ox, y: y - oy })
++                }
++                Touch::Down(_, _, y) if y >= oy => return Vec::new(),
++                Touch::Move(finger, x, y) if self.plugin_touch == Some(finger) => {
++                    Some(skyward_plugin::abi::TouchEvent { kind: 1, x: x - ox, y: y - oy })
++                }
++                Touch::Up(finger) if self.plugin_touch == Some(finger) => {
++                    self.plugin_touch = None;
++                    Some(skyward_plugin::abi::TouchEvent { kind: 2, x: 0.0, y: 0.0 })
++                }
++                _ => None,
++            };
++            if let Some(event) = event {
++                self.stir(now);
++                crate::plugin_runtime::touch(event);
++                self.refresh();
++                return Vec::new();
++            }
++        }
+         // A finger on the glass puts the keys' light out, whatever a key
+         // held down was doing comes to nothing, and a page sliding comes to
+         // rest.
+@@ -536,6 +566,24 @@ impl App {
+             self.button = Some((key, Press::Spent));
+             return fx;
+         }
++        // Keys are offered to the plug-in first. Back that it does not
++        // use leaves its page, which also unloads its library.
++        if self.screen() == Screen::PlugInRuntime {
++            let code = match key {
++                Key::Back => skyward_plugin::abi::KEY_BACK,
++                Key::VolumeUp => skyward_plugin::abi::KEY_VOLUME_UP,
++                Key::VolumeDown => skyward_plugin::abi::KEY_VOLUME_DOWN,
++                Key::Power => skyward_plugin::abi::KEY_POWER,
++            };
++            self.stir(now);
++            if crate::plugin_runtime::key(code) {
++                self.refresh();
++                return Vec::new();
++            }
++            if key == Key::Back {
++                return self.act(Action::Back, now);
++            }
++        }
+         self.stir(now);
+         if matches!(key, Key::Power | Key::VolumeDown) {
+             self.chord = Some((key, now));
+@@ -687,6 +735,25 @@ mod tests {
+     use crate::app::testing::*;
+     use crate::color::over;
+ 
++    #[test]
++    fn a_plug_ins_page_keeps_its_own_touches_but_its_back_arrow_still_goes_back() {
++        let (f, i) = (fonts(), info());
++        let mut app = App::new(Screen::Home, W, H, PPD);
++        app.open(Screen::PlugInRuntime);
++        let top = crate::plugin_runtime::content_top(&app.theme());
++
++        // A finger landing on the plug-in's page is the plug-in's, and so
++        // is letting go of it.
++        let (x, y) = (W as f32 / 2.0, top + 60.0);
++        app.touch(Touch::Down(0, x, y), &f, 1000);
++        app.touch(Touch::Up(0), &f, 1100);
++        assert_eq!(app.screen(), Screen::PlugInRuntime, "the plug-in keeps the lift");
++
++        // The `<` above it stays the recovery's: tapping it goes back.
++        tap_back(&mut app, &f, &i, 2000);
++        assert_eq!(app.screen(), Screen::Home);
++    }
++
+     #[test]
+     fn a_row_held_darkens_behind_its_words_a_moment_after_the_finger_lands() {
+         let (f, i) = (fonts(), info());
+diff --git a/crates/skyward-ui/src/app/mod.rs b/crates/skyward-ui/src/app/mod.rs
+index 56ada60..3125d97 100644
+--- a/crates/skyward-ui/src/app/mod.rs
++++ b/crates/skyward-ui/src/app/mod.rs
+@@ -90,6 +90,20 @@ pub use update::*;
+ pub use wipe::*;
+ pub use wlan::*;
+ 
++/// How far the store's screenshot for the detail page has come.
++#[derive(Clone, Debug, PartialEq)]
++pub enum PlugInShot {
++    Loading,
++    Ready(Vec<u8>),
++    Missing,
++}
++
++/// How far the store's install of the plug-in on the detail page has come.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum PlugInInstall {
++    Downloading { percent: u8 },
++}
++
+ /// The pages of the recovery.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Screen {
+@@ -130,6 +144,15 @@ pub enum Screen {
+     BackupJob,
+     /// Tools for the experienced: files, a terminal, the logs.
+     Advanced,
++    /// The plug-in manager: a store of plug-ins and the ones installed.
++    PlugIn,
++    /// Why the plug-in manager waits for the data partition to be decrypted.
++    PlugInLocked,
++    /// The page drawn by a plug-in's own `payload` library.
++    PlugInRuntime,
++    /// The store's words about one plug-in: version, screenshot and
++    /// description, with the button that would install it.
++    PlugInDetail,
+     Files,
+     /// One file, and what can be done with it.
+     FileInfo,
+@@ -267,6 +290,18 @@ pub enum Confirm {
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub enum Action {
+     Open(Screen),
++    /// Focus the plug-in page's search field.
++    PlugInSearch,
++    /// Empty the plug-in page's search field.
++    ClearPlugInSearch,
++    /// Choose the plug-in store or the installed list.
++    PlugInTab(usize),
++    /// Open the details of the plug-in at this place in the list.
++    PlugInView(usize),
++    /// Ask the store to install the plug-in whose details are shown.
++    PlugInInstall,
++    /// Take the plug-in whose details are shown away from the phone.
++    PlugInUninstall,
+     /// Leave the decrypt page for the page it was opened from; the page
+     /// the recovery started on, for the home page without keeping it
+     /// behind.
+@@ -572,6 +607,27 @@ pub enum Effect {
+     Unmount(String),
+     /// List the folder at this path for the file manager.
+     ReadDir(String),
++    /// Read the plug-ins installed under the phone's shared storage,
++    /// telling what was found with [`App::set_plugins`].
++    ReadPlugins,
++    /// Look on the phone for this store plug-in's folder before its detail
++    /// page chooses an Install or Uninstall button, telling with
++    /// [`App::set_plugin_installed`].
++    CheckPlugInInstalled { id: String },
++    /// Download the plug-in store's catalogue, telling what was found with
++    /// [`App::set_store`].
++    FetchCatalog,
++    /// Download a plug-in's screenshot in the background, telling what was
++    /// found with [`App::set_plugin_shot`].
++    FetchScreenshot { url: String },
++    /// Download a plug-in's own `plugin.json`, telling the summary and
++    /// description in the chosen language with [`App::set_plugin_manifest`].
++    FetchManifest { id: String, url: String },
++    /// Download and unpack a plug-in's package, checked against the size
++    /// and SHA-256 the store gave.
++    InstallPlugIn { id: String, url: String, size: u64, sha256: String },
++    /// Remove an installed plug-in's folder.
++    UninstallPlugIn { id: String },
+     /// List the folder at this path from the top of a place, to choose a
+     /// file to install in, telling what it holds with [`App::set_place`].
+     ReadPlace(Place, String),
+@@ -1328,6 +1384,9 @@ pub struct App {
+     /// the decrypt page's grid, is wiped from it.
+     pattern_wipe: Option<u64>,
+     drag: Drag,
++    /// The finger a plug-in holds, from where it landed inside its page
++    /// until it lifts: a press on the `<` above it never becomes one.
++    plugin_touch: Option<u32>,
+     /// The field the finger `drag` follows came down on, as the page
+     /// showed its text then.
+     field: Option<widgets::TextBox>,
+@@ -1469,6 +1528,7 @@ impl App {
+             toast: None,
+             pattern_wipe: None,
+             drag: Drag::Idle,
++            plugin_touch: None,
+             field: None,
+             finger: None,
+             key_holds: Vec::new(),
+@@ -1907,6 +1967,166 @@ impl App {
+         self.refresh();
+     }
+ 
++    /// The runtime read the plug-ins installed in shared storage.
++    pub fn set_plugins(&mut self, plugins: Vec<skyward_plugin::Entry>) {
++        self.state.plugins = plugins;
++        let installed: Vec<&str> = self.state.plugins.iter().map(|p| p.id.as_str()).collect();
++        if let Some(detail) = &mut self.state.plugin_detail {
++            detail.installed = installed.contains(&detail.id.as_str());
++        }
++        for offer in &mut self.state.store {
++            offer.installed = installed.contains(&offer.id.as_str());
++        }
++        self.refresh();
++    }
++
++    /// The store answered: draw the offers it listed.
++    pub fn set_store(&mut self, store: Vec<skyward_plugin::Entry>) {
++        self.state.store = store;
++        self.mark_store_installed();
++        self.refresh();
++    }
++
++    /// What looking on the phone found for this store plug-in. Its detail
++    /// page's button, the store list and the installed list all follow the
++    /// answer, so an Uninstall is offered as the page opens.
++    pub fn set_plugin_installed(&mut self, id: &str, installed: bool) {
++        if let Some(detail) = &mut self.state.plugin_detail
++            && detail.id == id
++        {
++            detail.installed = installed;
++        }
++        for offer in &mut self.state.store {
++            if offer.id == id {
++                offer.installed = installed;
++            }
++        }
++        if !installed {
++            self.state.plugins.retain(|p| p.id != id);
++        } else if !self.state.plugins.iter().any(|p| p.id == id) {
++            let found = self
++                .state
++                .plugin_detail
++                .clone()
++                .or_else(|| self.state.store.iter().find(|e| e.id == id).cloned());
++            if let Some(mut entry) = found {
++                entry.installed = true;
++                self.state.plugins.push(entry);
++            }
++        } else if let Some(entry) = self.state.plugins.iter_mut().find(|p| p.id == id) {
++            entry.installed = true;
++        }
++        self.refresh();
++    }
++
++    /// The store's offer for this plug-in is installed after all.
++    fn mark_store_installed(&mut self) {
++        let installed: Vec<&str> = self.state.plugins.iter().map(|p| p.id.as_str()).collect();
++        for offer in &mut self.state.store {
++            offer.installed = installed.contains(&offer.id.as_str());
++        }
++        if let Some(detail) = &mut self.state.plugin_detail {
++            detail.installed = installed.contains(&detail.id.as_str());
++        }
++    }
++
++    /// The store could not be read: say why, keeping the last list.
++    pub fn catalog_failed(&mut self, why: &str, now: u64) {
++        self.say(why, now);
++    }
++
++    /// The screenshot the detail page asked for came back, or could not be
++    /// read. An older answer for another plug-in is passed over.
++    pub fn set_plugin_shot(&mut self, url: String, answer: Result<Vec<u8>, String>) {
++        let wanted = self.state.plugin_shot.as_ref().is_some_and(|(named, _)| named == &url);
++        if !wanted {
++            return;
++        }
++        self.state.plugin_shot = Some((url, match answer {
++            Ok(bytes) if !bytes.is_empty() => PlugInShot::Ready(bytes),
++            _ => PlugInShot::Missing,
++        }));
++        self.refresh();
++    }
++
++    /// The plug-in's own `plugin.json` came back: its words in the chosen
++    /// language fill the detail page and the store's row.
++    pub fn set_plugin_manifest(&mut self, id: &str, words: skyward_plugin::ManifestWords) {
++        if let Some(detail) = &mut self.state.plugin_detail
++            && detail.id == id
++        {
++            detail.manifest_words = Some(words.clone());
++        }
++        for offer in &mut self.state.store {
++            if offer.id == id {
++                offer.manifest_words = Some(words.clone());
++            }
++        }
++        for plugin in &mut self.state.plugins {
++            if plugin.id == id {
++                plugin.manifest_words = Some(words.clone());
++            }
++        }
++        self.refresh();
++    }
++
++    /// The package is coming in: the detail page's button shows how far.
++    pub fn plugin_install_progress(&mut self, percent: u8) {
++        self.state.plugin_install = Some(PlugInInstall::Downloading { percent });
++        self.refresh();
++    }
++
++    /// An install or uninstall ended. The button becomes Uninstall only
++    /// once the plug-in is really on the phone.
++    pub fn plugin_install_done(&mut self, id: &str, why: Option<&str>, now: u64) {
++        self.plugin_task_done(id, why.is_none(), why, now, false);
++    }
++
++    /// The uninstall ended, with the same rule for the button.
++    pub fn plugin_uninstall_done(&mut self, id: &str, why: Option<&str>, now: u64) {
++        self.plugin_task_done(id, why.is_none(), why, now, true);
++    }
++
++    /// Shared bookkeeping for both tasks. `failed` says whether the
++    /// plug-in is now absent; `uninstalling` picks the words to say.
++    fn plugin_task_done(&mut self, id: &str, okay: bool, why: Option<&str>, now: u64, uninstalling: bool) {
++        if !uninstalling {
++            self.state.plugin_install = None;
++        }
++        let l = self.state.lang;
++        let note = match (okay, uninstalling) {
++            (true, true) => l.pick(texts::plugin::UNINSTALLED_OK).to_string(),
++            (true, false) => l.pick(texts::plugin::INSTALLED_OK).to_string(),
++            (false, true) => texts::plugin::uninstall_failed(l, why.unwrap_or("")),
++            (false, false) => texts::plugin::install_failed(l, why.unwrap_or("")),
++        };
++        self.say(&note, now);
++        if okay {
++            if uninstalling {
++                self.state.plugins.retain(|p| p.id != id);
++            } else if !self.state.plugins.iter().any(|p| p.id == id) {
++                // The installed list is refreshed from the phone right
++                // after this; show the change now as well.
++                let added = self
++                    .state
++                    .plugin_detail
++                    .clone()
++                    .or_else(|| self.state.store.iter().find(|e| e.id == id).cloned());
++                if let Some(mut entry) = added {
++                    entry.installed = true;
++                    self.state.plugins.push(entry);
++                }
++            }
++            if let Some(detail) = &mut self.state.plugin_detail
++                && detail.id == id
++            {
++                detail.installed = !uninstalling;
++            }
++            self.mark_store_installed();
++            self.refresh();
++        }
++    }
++
+     /// The page's readings changed (battery, storage): render it again.
+     pub fn refresh(&mut self) {
+         self.frame = None;
+diff --git a/crates/skyward-ui/src/app/nav.rs b/crates/skyward-ui/src/app/nav.rs
+index f4088d5..9b03d91 100644
+--- a/crates/skyward-ui/src/app/nav.rs
++++ b/crates/skyward-ui/src/app/nav.rs
+@@ -291,6 +291,22 @@ impl App {
+                 }
+                 self.state.backup_job = None;
+             }
++            // The plug-in search field lets back put the keyboard away
++            // before leaving the page.
++            Screen::PlugIn if self.state.plugin_focused => {
++                self.state.plugin_focused = false;
++                self.refresh();
++                return false;
++            }
++            // The plug-in's library is unmapped as its page is left.
++            Screen::PlugInRuntime => {
++                crate::plugin_runtime::unload();
++                self.plugin_touch = None;
++            }
++            Screen::PlugInDetail => {
++                self.state.plugin_detail = None;
++                self.state.plugin_shot = None;
++            }
+             _ => {}
+         }
+         if screen == Screen::Installing {
+@@ -380,6 +396,14 @@ impl App {
+                 self.state.ime = Ime::default();
+                 Vec::new()
+             }
++            Screen::PlugIn => {
++                self.state.plugin_search.clear();
++                self.state.plugin_tab = 0;
++                self.state.plugin_focused = false;
++                self.state.layer = Layer::Letters;
++                vec![Effect::ReadPlugins, Effect::FetchCatalog]
++            }
++            Screen::PlugInRuntime | Screen::PlugInDetail => Vec::new(),
+             Screen::Terminal => {
+                 self.state.layer = Layer::Letters;
+                 self.state.ime = Ime::default();
+@@ -531,10 +555,12 @@ mod tests {
+     #[test]
+     fn every_unfinished_entry_now_opens_its_page() {
+         let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::B), ..info() });
+-        let routes: [(Screen, Screen); 13] = [
++        let routes: [(Screen, Screen); 15] = [
+             (Screen::Home, Screen::Search),
+             (Screen::Home, Screen::Backup),
+             (Screen::Home, Screen::Restore),
++            (Screen::Home, Screen::PlugIn),
++            (Screen::Home, Screen::PlugInLocked),
+             (Screen::Home, Screen::Advanced),
+             (Screen::Advanced, Screen::Files),
+             (Screen::Advanced, Screen::Terminal),
+@@ -548,6 +574,9 @@ mod tests {
+         ];
+         for (from, to) in routes {
+             let mut app = App::new(from, W, H, PPD);
++            if to == Screen::PlugIn {
++                app.state.data = Data::Open;
++            }
+             tap(&mut app, &f, &i, Action::Open(to));
+             assert_eq!(app.screen(), to, "from {from:?}");
+         }
+diff --git a/crates/skyward-ui/src/app/split.rs b/crates/skyward-ui/src/app/split.rs
+index d3c4f54..a739923 100644
+--- a/crates/skyward-ui/src/app/split.rs
++++ b/crates/skyward-ui/src/app/split.rs
+@@ -43,7 +43,8 @@ pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen
+         | Screen::TimeZones(_)
+         | Screen::SkywardUpdate => Some(Screen::Settings),
+         Screen::Reboot => Some(Screen::Reboot),
+-        Screen::Home | Screen::Search | Screen::Fastboot | Screen::CantStart | Screen::Unhandled => None,
++        Screen::Home | Screen::Search | Screen::PlugIn | Screen::PlugInLocked | Screen::PlugInRuntime
++        | Screen::PlugInDetail | Screen::Fastboot | Screen::CantStart | Screen::Unhandled => None,
+     }
+ }
+ 
+diff --git a/crates/skyward-ui/src/app/state.rs b/crates/skyward-ui/src/app/state.rs
+index 8395aaa..4317105 100644
+--- a/crates/skyward-ui/src/app/state.rs
++++ b/crates/skyward-ui/src/app/state.rs
+@@ -162,6 +162,22 @@ pub struct State {
+     pub turned_down: Option<TurnedDown>,
+     /// What is typed in the search field.
+     pub search: Line,
++    /// What is typed in the plug-in page's search field.
++    pub plugin_search: Line,
++    /// The plug-in list shown: 0 for the store, 1 for installed.
++    pub plugin_tab: usize,
++    /// Whether the plug-in page's search field is being typed into.
++    pub plugin_focused: bool,
++    /// The plug-ins the runtime found in the phone's shared storage.
++    pub plugins: Vec<skyward_plugin::Entry>,
++    /// The offers downloaded from the plug-in store.
++    pub store: Vec<skyward_plugin::Entry>,
++    /// The offer whose details the page shows.
++    pub plugin_detail: Option<skyward_plugin::Entry>,
++    /// The URL and state of its screenshot, when the store names one.
++    pub plugin_shot: Option<(String, PlugInShot)>,
++    /// The store's install of the detail page's plug-in, while it runs.
++    pub plugin_install: Option<PlugInInstall>,
+     /// The on-screen keyboard's layer.
+     pub layer: Layer,
+     /// The on-screen input method; English until the user switches.
+@@ -332,6 +348,14 @@ impl Default for State {
+             code: String::new(),
+             turned_down: None,
+             search: Line::default(),
++            plugin_search: Line::default(),
++            plugin_tab: 0,
++            plugin_focused: false,
++            plugins: Vec::new(),
++            store: Vec::new(),
++            plugin_detail: None,
++            plugin_shot: None,
++            plugin_install: None,
+             layer: Layer::Letters,
+             ime: Ime::default(),
+             held: Vec::new(),
+diff --git a/crates/skyward-ui/src/app/testing.rs b/crates/skyward-ui/src/app/testing.rs
+index 0fd3ed1..4776e83 100644
+--- a/crates/skyward-ui/src/app/testing.rs
++++ b/crates/skyward-ui/src/app/testing.rs
+@@ -205,7 +205,7 @@ pub(super) fn scroll_to(app: &mut App, f: &Fonts, to: f32, now: u64) {
+ }
+ 
+ /// A screen the home page's rows fit on with a little room to spare.
+-pub(super) const SNUG: u32 = 3000;
++pub(super) const SNUG: u32 = 3200;
+ 
+ /// The installing page, opened from the install page, with the
+ /// installer started and waiting for the computer.
+diff --git a/crates/skyward-ui/src/canvas.rs b/crates/skyward-ui/src/canvas.rs
+index 3cbdc56..72a5e5c 100644
+--- a/crates/skyward-ui/src/canvas.rs
++++ b/crates/skyward-ui/src/canvas.rs
+@@ -145,6 +145,18 @@ impl Canvas {
+         Self::band(w, h, 0..h, 0..w, color)
+     }
+ 
++    /// A whole canvas holding the RGBA pixels given, four bytes each.
++    pub fn from_rgba(w: u32, h: u32, rgba: Vec<u8>) -> Self {
++        assert_eq!(rgba.len(), w as usize * h as usize * 4, "RGBA pixels fill the canvas");
++        Self { w, h, data: rgba, top: 0, bottom: h, left: 0, span: w }
++    }
++
++    /// The RGBA bytes of a whole canvas, four to a pixel.
++    pub fn pixels(&self) -> &[u8] {
++        assert!(self.whole(), "pixels are read from a whole canvas");
++        &self.data
++    }
++
+     /// A canvas `w` × `h` that holds only rows `rows` of it, and of those
+     /// only columns `cols`, every pixel of them `color`.
+     pub fn band(w: u32, h: u32, rows: std::ops::Range<u32>, cols: std::ops::Range<u32>, color: Rgba) -> Self {
+diff --git a/crates/skyward-ui/src/lib.rs b/crates/skyward-ui/src/lib.rs
+index ab09313..ffce317 100644
+--- a/crates/skyward-ui/src/lib.rs
++++ b/crates/skyward-ui/src/lib.rs
+@@ -15,6 +15,8 @@ pub mod lang;
+ pub mod line;
+ pub mod motion;
+ pub mod pages;
++pub mod plugin_net;
++pub mod plugin_runtime;
+ pub mod search;
+ pub mod settings;
+ pub mod slots;
+diff --git a/crates/skyward-ui/src/pages.rs b/crates/skyward-ui/src/pages.rs
+index c0145c2..2f6b062 100644
+--- a/crates/skyward-ui/src/pages.rs
++++ b/crates/skyward-ui/src/pages.rs
+@@ -1,7 +1,7 @@
+ use crate::app::{
+     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
+     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
+-    Menu, Missing, Part, Pick, Place, Region, Rows,
++    Menu, Missing, Part, Pick, Place, PlugInInstall, PlugInShot, Region, Rows,
+     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
+     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
+ };
+@@ -26,6 +26,7 @@ use skyward_net::download::Progress;
+ use skyward_net::saved::Saved;
+ use skyward_net::supplicant::Security;
+ use skyward_net::wlan::{Bands, Network, Power, Stage as Joining};
++use skyward_plugin::{Color as PluginColor, Icon as PluginIcon, Tab as PluginTab};
+ use skyward_systems::{Held, Other, Who};
+ use skyward_vab::{Slot, Standing};
+ use std::borrow::Cow;
+@@ -85,6 +86,10 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
+         Screen::BackupName => backup_name(cx),
+         Screen::BackupJob => backup_job(cx),
+         Screen::Advanced => advanced(cx),
++        Screen::PlugIn => plugin(cx),
++        Screen::PlugInLocked => plugin_locked(cx),
++        Screen::PlugInRuntime => plugin_runtime(cx),
++        Screen::PlugInDetail => plugin_detail(cx),
+         Screen::Files => files(cx),
+         Screen::FileInfo => file_info(cx),
+         Screen::Permissions => permissions(cx),
+@@ -319,10 +324,12 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
+     out.extend(hits(&tools.rows, &tool_screens.map(Action::Open)));
+     y = tools.bottom + t.m.card_gap;
+     let target = l.pick(REBOOT_TARGETS[cx.state.reboot].0);
+-    let system_screens = [Screen::Wipe, Screen::Advanced, Screen::Settings, Screen::Reboot];
++    let plug_in = if cx.state.data.storage_open() { Screen::PlugIn } else { Screen::PlugInLocked };
++    let system_screens = [Screen::Wipe, plug_in, Screen::Advanced, Screen::Settings, Screen::Reboot];
+     let system_active = active.and_then(|a| system_screens.iter().position(|&s| s == a));
+     let system = widgets::list_active(&mut c, t, f, y, &[
+         Row::new(l.pick(texts::page::WIPE)).icon(RED, Icon::Wipe),
++        Row::new(l.pick(texts::page::PLUG_IN)).icon(PURPLE, Icon::Layers),
+         Row::new(l.pick(texts::page::ADVANCED)).icon(SLATE, Icon::More),
+         Row::new(l.pick(texts::page::SETTINGS)).icon(SLATE, Icon::Gear),
+         Row::new(l.pick(texts::page::REBOOT)).icon(ORANGE, Icon::Power).trail(Trail::Value(target)),
+@@ -2366,6 +2373,329 @@ pub fn advanced(cx: &Ctx) -> Frame {
+     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
+ }
+ 
++/// The plug-in catalogue and its filtering live in `skyward-plugin`. These
++/// two maps are the only place the UI's own icon and colour types meet it.
++fn plugin_icon(icon: PluginIcon) -> Icon {
++    match icon {
++        PluginIcon::Globe => Icon::Globe,
++        PluginIcon::Layers => Icon::Layers,
++        PluginIcon::Folder => Icon::Folder,
++        PluginIcon::More => Icon::More,
++        PluginIcon::Wlan => Icon::Wlan,
++        PluginIcon::Terminal => Icon::Terminal,
++        PluginIcon::Info => Icon::Log,
++    }
++}
++
++fn plugin_color(color: PluginColor) -> Rgba {
++    match color {
++        PluginColor::Blue => BLUE,
++        PluginColor::Green => GREEN,
++        PluginColor::Purple => PURPLE,
++        PluginColor::Slate => SLATE,
++        PluginColor::Orange => ORANGE,
++        PluginColor::Red => RED,
++    }
++}
++
++/// The plug-in manager waits until the data partition is open: why, and
++/// the way to the page that opens it.
++pub fn plugin_locked(cx: &Ctx) -> Frame {
++    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
++    let mut c = page(cx);
++    let mut out = Vec::new();
++    let m = &t.m;
++    let x = m.w as f32 / 2.0;
++    let sign_cy = m.dp(150.0);
++    c.fill_circle(x, sign_cy, m.dp(30.0), t.pal.card);
++    icons::glyph(&mut c, Icon::Lock, x, sign_cy, m.dp(40.0), t.pal.accent);
++    let title = l.pick(texts::plugin_locked::TITLE);
++    let room = m.w as f32 - m.title_x * 2.0;
++    let more = widgets::centred(&mut c, &f.heading, title, x, sign_cy + m.dp(64.0), m.dp(24.0), m.dp(TITLE_PITCH), t.pal.text, room);
++    widgets::centred(
++        &mut c,
++        &f.body,
++        l.pick(texts::plugin_locked::NOTE),
++        x,
++        sign_cy + m.dp(98.0) + more,
++        m.sub_px,
++        m.sub_pitch,
++        t.pal.subtitle,
++        room,
++    );
++    let go = widgets::button(&mut c, t, f, sign_cy + m.dp(150.0) + more, l.pick(texts::plugin_locked::GO));
++    out.push(Hit { rect: go, action: Action::Open(Screen::Decrypt) });
++    Frame::new(t, c, out, l.pick(texts::page::PLUG_IN), m.content_top)
++}
++
++/// The page a plug-in's own library draws into. The recovery still owns
++/// the panel and the touchscreen; the plug-in only fills this rectangle.
++pub fn plugin_runtime(cx: &Ctx) -> Frame {
++    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
++    let mut c = page(cx);
++    let top = crate::plugin_runtime::content_top(t);
++    let x = t.m.margin;
++    let w = (t.m.w as f32 - x * 2.0).max(0.0) as u32;
++    let h = (t.m.h as f32 - top - t.m.bottom_margin).max(0.0) as u32;
++    let drawn = if w > 0 && h > 0 { crate::plugin_runtime::draw(&mut c, f, x, top, w, h) } else { false };
++    if !drawn {
++        let note = crate::plugin_runtime::error().unwrap_or_else(|| l.pick(texts::plugin::RUNTIME_EMPTY).to_string());
++        widgets::centred(
++            &mut c,
++            &f.body,
++            &note,
++            t.m.w as f32 / 2.0,
++            top + t.m.dp(80.0),
++            t.m.sub_px,
++            t.m.sub_pitch,
++            t.pal.subtitle,
++            w as f32,
++        );
++    }
++    Frame { header: false, ..Frame::new(t, c, Vec::new(), l.pick(texts::page::PLUG_IN), top) }
++}
++
++/// The two tabs of the plug-in page, in the stock rounded strip.
++fn plugin_tabs(c: &mut Canvas, t: &Theme, f: &Fonts, row: Rect, names: &[&str], chosen: usize) -> Vec<Rect> {
++    let m = &t.m;
++    let gap = m.dp(4.0);
++    let half = (row.w - gap) / 2.0;
++    let inset = m.dp(3.0);
++    c.fill_round_rect(row.x, row.y, row.w, row.h, row.h / 2.0, t.pal.track);
++    names
++        .iter()
++        .enumerate()
++        .map(|(k, name)| {
++            let at = Rect::new(row.x + (half + gap) * k as f32, row.y + inset, half, row.h - inset * 2.0);
++            if k == chosen {
++                c.fill_round_rect(at.x, at.y, at.w, at.h, at.h / 2.0, t.pal.card);
++            }
++            let ink = if k == chosen { t.pal.text } else { t.pal.subtitle };
++            c.text_center_in(&f.heading, name, at.x + at.w / 2.0, at.y + at.h / 2.0, m.dp(15.0), ink, at.w - m.dp(12.0));
++            at
++        })
++        .collect()
++}
++
++/// The plug-in manager: a field to look for one by name, the store and the
++/// installed list, and a row for each plug-in found.
++pub fn plugin(cx: &Ctx) -> Frame {
++    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
++    let mut c = long_page(cx);
++    let mut out = Vec::new();
++    let top = t.m.content_top;
++    let field_w = t.m.w as f32 - t.m.margin * 2.0;
++    let field_at = Rect::new(t.m.margin, top, field_w, t.m.search_h);
++    let field = widgets::search_field(
++        &mut c,
++        t,
++        f,
++        field_at.x,
++        field_at.w,
++        field_at.y + field_at.h / 2.0,
++        &s.plugin_search,
++        l.pick(texts::plugin::HINT),
++    );
++    out.push(Hit { rect: field.field, action: Action::PlugInSearch });
++    // Under the button that clears it, which is pushed after: a finger on
++    // the text itself also puts the cursor there.
++    out.push(Hit { rect: field.text.rect, action: Action::PlugInSearch });
++    if let Some(clear) = field.clear {
++        out.push(Hit { rect: clear, action: Action::ClearPlugInSearch });
++    }
++    let tab_row = Rect::new(t.m.margin, field.field.y + field.field.h + t.m.dp(16.0), field_w, t.m.dp(46.0));
++    let tabs = plugin_tabs(&mut c, t, f, tab_row, &[l.pick(texts::plugin::STORE), l.pick(texts::plugin::INSTALLED)], s.plugin_tab);
++    out.extend(tabs.into_iter().enumerate().map(|(k, rect)| Hit { rect, action: Action::PlugInTab(k) }));
++
++    let shown = skyward_plugin::visible(PluginTab::from_index(s.plugin_tab), &s.plugin_search, &s.store, &s.plugins);
++    let list_top = tab_row.y + tab_row.h + t.m.dp(14.0);
++    let view = l.pick(texts::plugin::VIEW);
++    let rows: Vec<Row> = shown
++        .iter()
++        .map(|p| Row::new(&p.name).subtitle(&p.detail).icon(plugin_color(p.color), plugin_icon(p.icon)).trail(Trail::Link(view)))
++        .collect();
++    let list = if rows.is_empty() {
++        widgets::list(&mut c, t, f, list_top, &[Row::new(l.pick(texts::plugin::NONE)).trail(Trail::None)])
++    } else {
++        widgets::list(&mut c, t, f, list_top, &rows)
++    };
++    if !shown.is_empty() {
++        out.extend(shown.iter().enumerate().zip(&list.rows).map(|((k, _), &rect)| Hit { rect, action: Action::PlugInView(k) }));
++    }
++    let mut frame = Frame::new(t, fit(c, t, list.bottom), out, l.pick(texts::page::PLUG_IN), top);
++    if s.plugin_focused {
++        keyboard_hits(&mut frame.canvas, t, f, s, l.pick(texts::keyboard::ENTER), &mut frame.hits);
++        frame.caret = Some(field.caret);
++    }
++    frame.fields = vec![(Action::PlugInSearch, field.text)];
++    frame
++}
++
++/// The store's words about one plug-in. The screenshot is asked for in a
++/// worker, so a slow or missing image never holds the page up: it shows a
++/// placeholder until the answer comes, then the picture or a default tile.
++pub fn plugin_detail(cx: &Ctx) -> Frame {
++    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
++    let Some(offer) = s.plugin_detail.as_ref() else {
++        let mut c = page(cx);
++        let note = l.pick(texts::plugin::NOT_READY);
++        widgets::centred(
++            &mut c,
++            &f.body,
++            note,
++            t.m.w as f32 / 2.0,
++            t.m.content_top + t.m.dp(80.0),
++            t.m.sub_px,
++            t.m.sub_pitch,
++            t.pal.subtitle,
++            t.m.w as f32 - t.m.margin * 2.0,
++        );
++        return Frame::new(t, c, Vec::new(), l.pick(texts::page::PLUG_IN), t.m.content_top);
++    };
++    let mut c = long_page(cx);
++    let mut out = Vec::new();
++    let m = &t.m;
++    let top = m.content_top;
++    let x = m.title_x;
++    let room = m.w as f32 - x * 2.0;
++
++    let mut y = top;
++    c.text_top(&f.heading, &offer.name, x, y, m.dp(26.0), t.pal.text, Some(room));
++    y += m.dp(40.0);
++    if !offer.version.is_empty() {
++        let version = texts::plugin::version(l, &offer.version);
++        c.text_top(&f.body, &version, x, y, m.sub_px, t.pal.subtitle, Some(room));
++        y += m.sub_pitch;
++    }
++    let manifest = offer.manifest_words.as_ref();
++    if let Some(words) = manifest {
++        let permissions = if words.permissions.is_empty() {
++            l.pick(texts::plugin::NO_PERMISSIONS).to_string()
++        } else {
++            texts::plugin::permissions(l, words.permissions.join(", "))
++        };
++        c.text_top(&f.body, &permissions, x, y, m.sub_px, t.pal.subtitle, Some(room));
++        y += m.sub_pitch;
++    }
++    let summary = manifest.map_or("", |w| w.summary.as_str());
++    if summary.is_empty() {
++        c.text_top(&f.body, l.pick(texts::plugin::LOADING_MANIFEST), x, y, m.sub_px, t.pal.subtitle, Some(room));
++        y += m.sub_pitch;
++    } else {
++        y = widgets::paragraph(&mut c, t, f, y, summary);
++    }
++
++    y = widgets::section(&mut c, t, f, y, l.pick(texts::plugin::SCREENSHOT));
++    let (box_w, box_h) = (room, m.dp(190.0));
++    c.fill_round_rect(x, y, box_w, box_h, m.card_radius, t.pal.card);
++    let inside_x = x + m.dp(10.0);
++    let inside_y = y + m.dp(10.0);
++    let inside_w = box_w - m.dp(20.0);
++    let inside_h = box_h - m.dp(20.0);
++    let drawn = match &s.plugin_shot {
++        Some((_, PlugInShot::Ready(bytes))) => {
++            shot_canvas(bytes, inside_w as u32, inside_h as u32).is_some_and(|shot| {
++                let (sx, sy) = (inside_x + (inside_w - shot.w as f32) / 2.0, inside_y + (inside_h - shot.h as f32) / 2.0);
++                c.lay(&shot, sx.round() as i32, sy.round() as i32, 1.0);
++                true
++            })
++        }
++        _ => false,
++    };
++    if !drawn {
++        let note = match &s.plugin_shot {
++            Some((_, PlugInShot::Loading)) => l.pick(texts::plugin::LOADING_SHOT),
++            _ => l.pick(texts::plugin::NO_SHOT),
++        };
++        icons::glyph(&mut c, Icon::Log, x + room / 2.0, y + box_h / 2.0 - m.dp(14.0), m.dp(44.0), t.pal.subtitle);
++        widgets::centred(
++            &mut c,
++            &f.body,
++            note,
++            x + room / 2.0,
++            y + box_h / 2.0 + m.dp(26.0),
++            m.sub_px,
++            m.sub_pitch,
++            t.pal.subtitle,
++            room - m.dp(24.0),
++        );
++    }
++    y += box_h + m.dp(12.0);
++
++    y = widgets::section(&mut c, t, f, y, l.pick(texts::plugin::DESCRIPTION));
++    let description = manifest.map_or("", |w| w.description.as_str());
++    if description.is_empty() {
++        c.text_top(&f.body, l.pick(texts::plugin::LOADING_MANIFEST), x, y, m.sub_px, t.pal.subtitle, Some(room));
++        y += m.sub_pitch;
++    } else {
++        y = widgets::paragraph(&mut c, t, f, y, description);
++    }
++    // The button is the install task's own progress while a package comes
++    // in, and turns into Uninstall once the plug-in is on the phone.
++    let downloading = s
++        .plugin_install
++        .map(|PlugInInstall::Downloading { percent }| texts::plugin::install_progress(l, percent));
++    let (label, tapped) = if offer.installed {
++        (l.pick(texts::plugin::UNINSTALL), Some(Action::PlugInUninstall))
++    } else if let Some(progress) = &downloading {
++        (progress.as_str(), None)
++    } else {
++        (l.pick(texts::plugin::INSTALL), Some(Action::PlugInInstall))
++    };
++    let install = widgets::button(&mut c, t, f, y + m.dp(18.0), label);
++    if let Some(action) = tapped {
++        out.push(Hit { rect: install, action });
++    }
++    // End the page just below the button, so scrolling stops there instead
++    // of letting the words slide out of view into empty canvas.
++    Frame::new(t, fit(c, t, install.y + install.h), out, l.pick(texts::page::PLUG_IN), top)
++}
++
++/// Decode the store's PNG into a canvas that fits the card. Anything the
++/// decoder cannot make sense of is left to the caller's default picture.
++fn shot_canvas(bytes: &[u8], max_w: u32, max_h: u32) -> Option<Canvas> {
++    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
++    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
++    let mut reader = decoder.read_info().ok()?;
++    let (w, h, color) = (reader.info().width, reader.info().height, reader.info().color_type);
++    if w == 0 || h == 0 || w > 4096 || h > 4096 {
++        return None;
++    }
++    let channels = match color {
++        png::ColorType::Grayscale => 1,
++        png::ColorType::GrayscaleAlpha => 2,
++        png::ColorType::Rgb => 3,
++        png::ColorType::Rgba => 4,
++        _ => return None,
++    };
++    let mut raw = vec![0u8; reader.output_buffer_size()];
++    let frame = reader.next_frame(&mut raw).ok()?;
++    let pixels = raw.get(..frame.buffer_size())?;
++    let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
++    for px in pixels.chunks_exact(channels) {
++        match channels {
++            1 => rgba.extend_from_slice(&[px[0], px[0], px[0], 255]),
++            2 => rgba.extend_from_slice(&[px[0], px[0], px[0], px[1]]),
++            3 => rgba.extend_from_slice(&[px[0], px[1], px[2], 255]),
++            _ => rgba.extend_from_slice(&[px[0], px[1], px[2], px[3]]),
++        }
++    }
++    let whole = Canvas::from_rgba(w, h, rgba);
++    let scale = (max_w as f32 / w as f32).min(max_h as f32 / h as f32);
++    let (dw, dh) = (((w as f32 * scale).round() as u32).max(1), ((h as f32 * scale).round() as u32).max(1));
++    let mut fitted = Canvas::new(dw, dh);
++    for dy in 0..dh {
++        let sy = dy as usize * h as usize / dh as usize;
++        for dx in 0..dw {
++            let sx = dx as usize * w as usize / dw as usize;
++            let at = (sy * w as usize + sx) * 4;
++            let px = &whole.pixels()[at..at + 4];
++            fitted.blend(dx as i32, dy as i32, Rgba { r: px[0], g: px[1], b: px[2], a: px[3] }, 1.0);
++        }
++    }
++    Some(fitted)
++}
++
+ /// Giving the data partition's files the SELinux labels the installed
+ /// system's rules give them: what it does, and a swipe to start it; then
+ /// how far it has come, a way to stop it, and how it ended.
+@@ -4234,6 +4564,23 @@ mod tests {
+         assert_eq!(states(&r), ["未开始", "未开始"]);
+     }
+ 
++    #[test]
++    fn a_screenshot_the_decoder_cannot_read_falls_back_to_the_default_picture() {
++        assert!(super::shot_canvas(b"not a png", 100, 100).is_none());
++        let art = Canvas::band(5, 5, 0..5, 0..5, Rgba::rgb(10, 20, 30));
++        let mut png = Vec::new();
++        art.write_png(&mut png).unwrap();
++        let shown = super::shot_canvas(&png, 40, 40).expect("a PNG the recovery wrote itself is decoded");
++        assert_eq!(shown.w, 40, "a small screenshot is scaled into the card");
++        assert_eq!(shown.h, 40);
++        assert_eq!(shown.pixels()[0..4], [10, 20, 30, 255]);
++
++        let giant = Canvas::band(5000, 1, 0..1, 0..5000, Rgba::rgb(1, 2, 3));
++        let mut big = Vec::new();
++        giant.write_png(&mut big).unwrap();
++        assert!(super::shot_canvas(&big, 40, 40).is_none(), "an oversized picture is refused");
++    }
++
+     #[test]
+     fn each_part_says_where_it_stands_in_the_language() {
+         let mut b = job(false, true);
+diff --git a/crates/skyward-ui/src/plugin_net.rs b/crates/skyward-ui/src/plugin_net.rs
+new file mode 100755
+index 0000000..ecc26e0
+--- /dev/null
++++ b/crates/skyward-ui/src/plugin_net.rs
+@@ -0,0 +1,250 @@
++//! The smallest network path a plug-in can take: one GET at a time, asked
++//! of the host on a thread of its own, its answer picked up by the next
++//! frame the plug-in draws.
++//!
++//! The recovery owns the sockets and the DNS servers the joined network
++//! gave. A plug-in only names a URL; `http_get` starts the work and
++//! `http_poll` takes what came back. The wake pipe beside the channel lets
++//! the UI loop redraw as an answer arrives, so the next `render` sees it.
++
++use anyhow::{Context, Result, ensure};
++use skyward_net::http::{self, Servers};
++use skyward_sys::worker::{Teller, Told, telling};
++use std::cell::RefCell;
++use std::collections::HashMap;
++use std::io::Read;
++use std::os::fd::RawFd;
++
++/// A small page is more than enough for the first proof.
++const LIMIT: u64 = 64 << 10;
++/// A URL this long is not one a plug-in of the store would ask for.
++const URL_LIMIT: usize = 2048;
++
++/// What the asking thread tells the loop.
++struct Event {
++    id: i32,
++    answer: Result<Vec<u8>, String>,
++}
++
++/// The channel, the DNS servers and the answers not yet taken.
++struct Net {
++    teller: Teller<Event>,
++    told: Told<Event>,
++    servers: Servers,
++    next: i32,
++    /// `None` while the answer is on its way.
++    answers: HashMap<i32, Option<Result<Vec<u8>, String>>>,
++}
++
++thread_local! {
++    static NET: RefCell<Option<Net>> = const { RefCell::new(None) };
++}
++
++/// Give the loop the DNS servers the network joined gave. Called once as
++/// the pages start; a later join only changes what the `Servers` hold.
++pub fn start(servers: Servers) -> Result<()> {
++    NET.with(|cell| {
++        let mut held = cell.borrow_mut();
++        if let Some(net) = held.as_mut() {
++            net.servers = servers;
++            return Ok(());
++        }
++        let (teller, told) = telling().context("make the plug-in network's wake pipe")?;
++        *held = Some(Net { teller, told, servers, next: 1, answers: HashMap::new() });
++        Ok(())
++    })
++}
++
++/// Readable while an answer waits, for the UI loop to listen to.
++pub fn fd() -> Option<RawFd> {
++    NET.with(|cell| cell.borrow().as_ref().map(|net| net.told.fd()))
++}
++
++/// Whether a GET is still on its way; the phone stays awake for it.
++pub fn busy() -> bool {
++    NET.with(|cell| cell.borrow().as_ref().is_some_and(|net| net.answers.values().any(Option::is_none)))
++}
++
++/// Start one GET, off the UI loop. Returns its id, or 0 when it could not
++/// be started.
++pub fn get(url: &str) -> i32 {
++    if url.len() > URL_LIMIT || (!url.starts_with("http://") && !url.starts_with("https://")) {
++        return 0;
++    }
++    let asked = NET.with(|cell| {
++        let mut held = cell.borrow_mut();
++        let net = held.as_mut()?;
++        let id = net.next;
++        net.next = if net.next == i32::MAX { 1 } else { net.next + 1 };
++        net.answers.insert(id, None);
++        Some((id, net.teller.clone(), net.servers.clone()))
++    });
++    let Some((id, teller, servers)) = asked else { return 0 };
++    let name = url.to_string();
++    let spawned = std::thread::Builder::new().name(format!("plugin-net-{id}")).spawn(move || {
++        let agent = http::agent(servers);
++        let answer = fetch(&agent, &name).map_err(|e| format!("{e:#}"));
++        teller.tell(Event { id, answer });
++    });
++    match spawned {
++        Ok(handle) => {
++            drop(handle);
++            id
++        }
++        Err(_) => {
++            NET.with(|cell| {
++                if let Some(net) = cell.borrow_mut().as_mut() {
++                    net.answers.remove(&id);
++                }
++            });
++            0
++        }
++    }
++}
++
++/// Take the answers that arrived since the last turn. Gives whether the
++/// page should be drawn again.
++pub fn told() -> bool {
++    let events = NET.with(|cell| cell.borrow().as_ref().map(|net| net.told.take()).unwrap_or_default());
++    if events.is_empty() {
++        return false;
++    }
++    NET.with(|cell| {
++        let mut held = cell.borrow_mut();
++        let Some(net) = held.as_mut() else { return };
++        for event in events {
++            if let Some(slot) = net.answers.get_mut(&event.id) {
++                *slot = Some(event.answer);
++            }
++        }
++    });
++    true
++}
++
++/// -1 while the answer is on its way, -2 when the request failed (then
++/// `buf` holds the reason as UTF-8), -3 for an unknown or already-taken
++/// id, otherwise the number of body bytes copied into `buf`.
++pub fn poll(id: i32, buf: &mut [u8]) -> i32 {
++    NET.with(|cell| {
++        let mut held = cell.borrow_mut();
++        let Some(net) = held.as_mut() else { return -3 };
++        let Some(slot) = net.answers.get_mut(&id) else { return -3 };
++        let Some(answer) = slot.take() else { return -1 };
++        net.answers.remove(&id);
++        match answer {
++            Ok(bytes) => i32::try_from(copy(&bytes, buf)).unwrap_or(i32::MAX),
++            Err(why) => {
++                copy(why.as_bytes(), buf);
++                -2
++            }
++        }
++    })
++}
++
++fn copy(from: &[u8], into: &mut [u8]) -> usize {
++    let n = from.len().min(into.len());
++    into[..n].copy_from_slice(&from[..n]);
++    n
++}
++
++/// Forget answers a plug-in that left never came to take.
++pub fn clear() {
++    NET.with(|cell| {
++        if let Some(net) = cell.borrow_mut().as_mut() {
++            net.answers.clear();
++        }
++    });
++}
++
++/// Read one answer, on the asking thread rather than the UI's own loop.
++fn fetch(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
++    let mut response = agent
++        .get(url)
++        .header("Accept", "*/*")
++        .header("User-Agent", "Skyward")
++        .call()
++        .with_context(|| format!("ask {url}"))?;
++    let status = response.status();
++    ensure!(status.is_success(), "{url} answered {status}");
++    let mut bytes = Vec::new();
++    response
++        .body_mut()
++        .with_config()
++        .limit(LIMIT)
++        .reader()
++        .read_to_end(&mut bytes)
++        .with_context(|| format!("read the answer of {url}"))?;
++    Ok(bytes)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::io::Write;
++    use std::net::{Ipv4Addr, TcpListener};
++    use std::sync::{Arc, Mutex};
++    use std::time::{Duration, Instant};
++
++    /// One answer over a local socket: the same path a plug-in's GET takes
++    /// on the phone, without needing the phone's own network to be up.
++    #[test]
++    fn a_get_comes_back_to_the_next_poll() {
++        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
++        let port = listener.local_addr().unwrap().port();
++        let body = b"{\"plugin\":\"network\",\"ok\":true}";
++        let server = std::thread::spawn(move || {
++            let (mut stream, _) = listener.accept().unwrap();
++            let mut asked = [0u8; 1024];
++            std::io::Read::read(&mut stream, &mut asked).unwrap();
++            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
++            stream.write_all(head.as_bytes()).unwrap();
++            stream.write_all(body).unwrap();
++        });
++
++        start(Arc::new(Mutex::new(Vec::new()))).unwrap();
++        let id = get(&format!("http://127.0.0.1:{port}/answer"));
++        assert!(id > 0, "the host starts the GET");
++        assert!(busy(), "the phone stays awake while it is on its way");
++        assert!(fd().is_some(), "the UI loop has a pipe to listen to");
++
++        let mut buf = [0u8; 256];
++        let mut got = -1;
++        let until = Instant::now() + Duration::from_secs(10);
++        while Instant::now() < until {
++            told();
++            got = poll(id, &mut buf);
++            if got != -1 {
++                break;
++            }
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        server.join().unwrap();
++        assert_eq!(got, i32::try_from(body.len()).unwrap());
++        assert_eq!(&buf[..got as usize], body);
++        assert_eq!(poll(id, &mut buf), -3, "an answer is taken once");
++        assert!(!busy());
++    }
++
++    #[test]
++    fn a_failed_get_gives_its_reason() {
++        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
++        let port = listener.local_addr().unwrap().port();
++        drop(listener);
++        start(Arc::new(Mutex::new(Vec::new()))).unwrap();
++        let id = get(&format!("http://127.0.0.1:{port}/gone"));
++        assert!(id > 0);
++        let mut buf = [0u8; 256];
++        let mut got = -1;
++        let until = Instant::now() + Duration::from_secs(10);
++        while Instant::now() < until {
++            told();
++            got = poll(id, &mut buf);
++            if got != -1 {
++                break;
++            }
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        assert_eq!(got, -2);
++        assert!(!buf.is_empty() && buf[0] != 0, "the reason is written into the buffer");
++    }
++}
+diff --git a/crates/skyward-ui/src/plugin_runtime.rs b/crates/skyward-ui/src/plugin_runtime.rs
+new file mode 100755
+index 0000000..d2519e9
+--- /dev/null
++++ b/crates/skyward-ui/src/plugin_runtime.rs
+@@ -0,0 +1,296 @@
++//! Loading a plug-in's `payload` into the recovery process, for the first
++//! prototype of the plug-in boundary.
++//!
++//! The recovery keeps both `/dev/dri/card0` and `/dev/input/event*`. A
++//! plug-in only gets a canvas rectangle and the events for it. This module
++//! is the host side of [`skyward_plugin::abi`]; the UI page draws its frame
++//! through [`draw`], and the input code forwards touches and keys here.
++
++use crate::canvas::Canvas;
++use crate::plugin_net;
++use crate::color::Rgba;
++use crate::font::Fonts;
++use skyward_plugin::abi::{self, HostApi, PluginExports, TouchEvent, ABI_VERSION, ENTRY_SYMBOL};
++use std::cell::RefCell;
++use std::ffi::{CStr, CString};
++use std::fs;
++use std::os::raw::{c_char, c_int, c_void};
++use std::os::unix::ffi::OsStrExt;
++use std::os::unix::fs::PermissionsExt;
++use std::path::{Path, PathBuf};
++use std::time::{SystemTime, UNIX_EPOCH};
++
++// Android's libc exports these directly; a Linux host needs libdl.
++#[cfg(target_os = "android")]
++unsafe extern "C" {
++    fn dlopen(path: *const c_char, flag: c_int) -> *mut c_void;
++    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
++    fn dlclose(handle: *mut c_void) -> c_int;
++    fn dlerror() -> *const c_char;
++}
++
++#[cfg(not(target_os = "android"))]
++#[link(name = "dl")]
++unsafe extern "C" {
++    fn dlopen(path: *const c_char, flag: c_int) -> *mut c_void;
++    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
++    fn dlclose(handle: *mut c_void) -> c_int;
++    fn dlerror() -> *const c_char;
++}
++
++const RTLD_NOW: c_int = 2;
++
++/// Where a plug-in's rectangle starts. The large page title is not drawn on
++/// its runtime page, so the content rises to just below the bar that still
++/// holds the back arrow; touches use this same origin.
++pub fn content_top(t: &crate::theme::Theme) -> f32 {
++    crate::widgets::bar_bottom(t) + t.m.dp(12.0)
++}
++
++/// The host pointer the callbacks receive. It points at a value living only
++/// for the duration of one `draw` call, never kept by the plug-in.
++#[repr(C)]
++struct HostData {
++    canvas: *mut Canvas,
++    fonts: *const Fonts,
++    ox: f32,
++    oy: f32,
++}
++
++fn rgba(color: u32) -> Rgba {
++    let a = (color >> 24) as u8;
++    Rgba {
++        r: (color >> 16) as u8,
++        g: (color >> 8) as u8,
++        b: color as u8,
++        // A colour written without alpha is opaque, as Android paints it.
++        a: if a == 0 { 255 } else { a },
++    }
++}
++
++/// # Safety
++/// `data` must be the pointer the host passed into a plug-in callback.
++unsafe extern "C" fn fill_rect(data: *mut c_void, x: f32, y: f32, w: f32, h: f32, color: abi::Color) {
++    let d = unsafe { &*(data as *const HostData) };
++    unsafe { (*d.canvas).fill_rect(x + d.ox, y + d.oy, w, h, rgba(color)) };
++}
++
++/// # Safety
++/// `data` must be the pointer the host passed into a plug-in callback.
++unsafe extern "C" fn fill_round_rect(
++    data: *mut c_void,
++    x: f32,
++    y: f32,
++    w: f32,
++    h: f32,
++    r: f32,
++    color: abi::Color,
++) {
++    let d = unsafe { &*(data as *const HostData) };
++    unsafe { (*d.canvas).fill_round_rect(x + d.ox, y + d.oy, w, h, r, rgba(color)) };
++}
++
++/// # Safety
++/// `data` must be the pointer the host passed into a plug-in callback, and
++/// `text` must point at `len` readable UTF-8 bytes.
++unsafe extern "C" fn text(data: *mut c_void, x: f32, baseline: f32, px: f32, color: abi::Color, text: *const u8, len: usize) {
++    let d = unsafe { &*(data as *const HostData) };
++    let bytes = unsafe { std::slice::from_raw_parts(text, len) };
++    let Ok(s) = std::str::from_utf8(bytes) else { return };
++    unsafe { (*d.canvas).text(&(*d.fonts).body, s, x + d.ox, baseline + d.oy, px, rgba(color), None) };
++}
++
++/// # Safety
++/// `data` must be the pointer the host passed into a plug-in callback, and
++/// `text` must point at `len` readable UTF-8 bytes.
++unsafe extern "C" fn text_width(data: *mut c_void, px: f32, text: *const u8, len: usize) -> f32 {
++    let d = unsafe { &*(data as *const HostData) };
++    let bytes = unsafe { std::slice::from_raw_parts(text, len) };
++    let Ok(s) = std::str::from_utf8(bytes) else { return 0.0 };
++    unsafe { (*d.canvas).text_width(&(*d.fonts).body, s, px) }
++}
++
++extern "C" fn now() -> u64 {
++    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
++}
++
++/// # Safety
++/// `url` must point at `url_len` readable UTF-8 bytes.
++unsafe extern "C" fn http_get(url: *const u8, url_len: usize) -> i32 {
++    if url.is_null() || url_len == 0 {
++        return 0;
++    }
++    let bytes = unsafe { std::slice::from_raw_parts(url, url_len) };
++    let Ok(asked) = std::str::from_utf8(bytes) else { return 0 };
++    plugin_net::get(asked)
++}
++
++/// # Safety
++/// `buf` must point at `cap` writable bytes.
++unsafe extern "C" fn http_poll(id: i32, buf: *mut u8, cap: usize) -> i32 {
++    if buf.is_null() || cap == 0 {
++        return -3;
++    }
++    let out = unsafe { std::slice::from_raw_parts_mut(buf, cap) };
++    plugin_net::poll(id, out)
++}
++
++static HOST: HostApi = HostApi {
++    version: ABI_VERSION,
++    fill_rect,
++    fill_round_rect,
++    text,
++    text_width,
++    now,
++    http_get,
++    http_poll,
++};
++
++/// A loaded library and the one instance made from it.
++struct Active {
++    handle: *mut c_void,
++    exports: *const PluginExports,
++    instance: *mut c_void,
++    /// A copy made where the linker may map executable pages, when shared
++    /// storage is mounted `noexec`.
++    temp: Option<PathBuf>,
++}
++
++thread_local! {
++    static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
++    static ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
++}
++
++fn dlerror_text() -> String {
++    let p = unsafe { dlerror() };
++    if p.is_null() {
++        "the loader gave no reason".into()
++    } else {
++        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
++    }
++}
++
++fn hash(path: &str) -> u64 {
++    path.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
++}
++
++/// A place under `/data` where the linker can map the library when
++/// `/sdcard` cannot be mapped executable.
++fn copy_to_data(path: &Path) -> Result<PathBuf, String> {
++    let at = PathBuf::from("/data/local/tmp").join(format!("skyward-plugin-{:016x}.so", hash(&path.to_string_lossy())));
++    fs::create_dir_all("/data/local/tmp").map_err(|e| e.to_string())?;
++    fs::copy(path, &at).map_err(|e| e.to_string())?;
++    fs::set_permissions(&at, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
++    Ok(at)
++}
++
++/// Open `path`, find the entry table and make one instance. A failure
++/// leaves nothing loaded and says why in the returned text.
++pub fn load(path: &Path) -> Result<(), String> {
++    unload();
++    let name = CString::new(path.as_os_str().as_bytes()).map_err(|_| "a plug-in path holds a NUL byte".to_string())?;
++    let mut handle = unsafe { dlopen(name.as_ptr(), RTLD_NOW) };
++    let mut temp = None;
++    if handle.is_null() {
++        let reason = dlerror_text();
++        let copied = copy_to_data(path).map_err(|e| format!("{reason}; a copy could not be made: {e}"))?;
++        let at = CString::new(copied.as_os_str().as_bytes()).map_err(|_| "a plug-in path holds a NUL byte".to_string())?;
++        handle = unsafe { dlopen(at.as_ptr(), RTLD_NOW) };
++        if handle.is_null() {
++            let reason = dlerror_text();
++            let _ = fs::remove_file(&copied);
++            return Err(reason);
++        }
++        temp = Some(copied);
++    }
++    let symbol = CString::new(ENTRY_SYMBOL).expect("the entry symbol has no NUL");
++    let found = unsafe { dlsym(handle, symbol.as_ptr()) };
++    if found.is_null() {
++        unsafe { dlclose(handle) };
++        if let Some(at) = temp {
++            let _ = fs::remove_file(at);
++        }
++        return Err(format!("{} has no {ENTRY_SYMBOL}", path.display()));
++    }
++    let entry: abi::EntryFn = unsafe { std::mem::transmute(found) };
++    let exports = unsafe { entry() };
++    if exports.is_null() {
++        unsafe { dlclose(handle) };
++        if let Some(at) = temp {
++            let _ = fs::remove_file(at);
++        }
++        return Err(format!("{} gave no plug-in table", path.display()));
++    }
++    let version = unsafe { (*exports).version };
++    if version != ABI_VERSION {
++        unsafe { dlclose(handle) };
++        if let Some(at) = temp {
++            let _ = fs::remove_file(at);
++        }
++        return Err(format!("plug-in speaks ABI {version}, the recovery speaks {ABI_VERSION}"));
++    }
++    let instance = unsafe { ((*exports).create)(&HOST) };
++    if instance.is_null() {
++        unsafe { dlclose(handle) };
++        if let Some(at) = temp {
++            let _ = fs::remove_file(at);
++        }
++        return Err(format!("{} could not be started", path.display()));
++    }
++    ACTIVE.with(|a| {
++        *a.borrow_mut() = Some(Active { handle, exports, instance, temp });
++    });
++    ERROR.with(|e| *e.borrow_mut() = None);
++    Ok(())
++}
++
++/// Destroy the instance, unmap the library and remove a temporary copy.
++pub fn unload() {
++    plugin_net::clear();
++    let taken = ACTIVE.with(|a| a.borrow_mut().take());
++    if let Some(active) = taken {
++        unsafe {
++            ((*active.exports).destroy)(active.instance);
++            dlclose(active.handle);
++        }
++        if let Some(at) = active.temp {
++            let _ = fs::remove_file(at);
++        }
++    }
++}
++
++/// Whether a plug-in library is loaded.
++pub fn is_active() -> bool {
++    ACTIVE.with(|a| a.borrow().is_some())
++}
++
++/// Why the last load failed, if it did.
++pub fn error() -> Option<String> {
++    ERROR.with(|e| e.borrow().clone())
++}
++
++/// Draw the active plug-in into `canvas`, with its origin at `(ox, oy)`
++/// and a viewport `w` by `h`. Returns whether it drew anything.
++pub fn draw(canvas: &mut Canvas, fonts: &Fonts, ox: f32, oy: f32, w: u32, h: u32) -> bool {
++    let exports = ACTIVE.with(|a| a.borrow().as_ref().map(|active| active.exports));
++    let Some(exports) = exports else { return false };
++    let instance = ACTIVE.with(|a| a.borrow().as_ref().map(|active| active.instance));
++    let Some(instance) = instance else { return false };
++    let mut data = HostData { canvas, fonts, ox, oy };
++    unsafe { ((*exports).render)(instance, &mut data as *mut HostData as *mut c_void, w, h) };
++    true
++}
++
++/// Give a finger to the plug-in. Returns true when it used the event.
++pub fn touch(event: TouchEvent) -> bool {
++    let pair = ACTIVE.with(|a| a.borrow().as_ref().map(|active| (active.exports, active.instance)));
++    let Some((exports, instance)) = pair else { return false };
++    unsafe { ((*exports).touch)(instance, event) != 0 }
++}
++
++/// Give a key to the plug-in. Returns true when it used the key.
++pub fn key(key: u32) -> bool {
++    let pair = ACTIVE.with(|a| a.borrow().as_ref().map(|active| (active.exports, active.instance)));
++    let Some((exports, instance)) = pair else { return false };
++    unsafe { ((*exports).key)(instance, key) != 0 }
++}
+diff --git a/crates/skyward-ui/src/search.rs b/crates/skyward-ui/src/search.rs
+index 6944322..7f73dc0 100644
+--- a/crates/skyward-ui/src/search.rs
++++ b/crates/skyward-ui/src/search.rs
+@@ -57,6 +57,7 @@ pub const ENTRIES: &[Entry] = &[
+     entry(MOUNT, HOME, Screen::Mount, keys::MOUNT),
+     entry(page::WIPE, HOME, Screen::Wipe, keys::WIPE),
+     entry(ADVANCED, HOME, Screen::Advanced, keys::ADVANCED),
++    entry(page::PLUG_IN, HOME, Screen::PlugIn, same("plugin addon")),
+     entry(page::FILES, ADVANCED, Screen::Files, keys::FILES),
+     entry(page::TERMINAL, ADVANCED, Screen::Terminal, keys::TERMINAL),
+     entry(page::RELABEL, ADVANCED, Screen::Relabel, keys::RELABEL),
+diff --git a/crates/skyward-ui/src/widgets.rs b/crates/skyward-ui/src/widgets.rs
+index c51f55c..812696d 100644
+--- a/crates/skyward-ui/src/widgets.rs
++++ b/crates/skyward-ui/src/widgets.rs
+@@ -1588,6 +1588,8 @@ pub enum Trail<'a> {
+     Value(&'a str),
+     /// Right-aligned grey text with no chevron (read-only information).
+     Text(&'a str),
++    /// A link-coloured value, such as a plug-in's View.
++    Link(&'a str),
+     Switch(bool),
+     Badge(&'a str),
+     Check(bool),
+@@ -1715,7 +1717,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
+         Trail::None => m.inner,
+         Trail::Arrow => m.chevron_inset + m.chevron_w + m.value_gap,
+         Trail::Value(_) => m.chevron_inset + m.chevron_w + m.value_gap * 2.0,
+-        Trail::Text(_) => m.inner + m.value_gap,
++        Trail::Text(_) | Trail::Link(_) => m.inner + m.value_gap,
+         Trail::Switch(_) => m.inner + m.switch_w + m.value_gap,
+         Trail::Badge(_) => m.inner + m.badge_w + m.value_gap,
+         Trail::Check(_) => m.inner + m.dp(24.0) + m.value_gap,
+@@ -1735,7 +1737,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
+     // the rest, and no less than half the row, on as many lines as it
+     // takes there.
+     let (value_lines, value_w, value_max) = match r.trail {
+-        Trail::Value(s) | Trail::Text(s) | Trail::Choice(s) | Trail::CheckValue(s, _) => {
++        Trail::Value(s) | Trail::Text(s) | Trail::Link(s) | Trail::Choice(s) | Trail::CheckValue(s, _) => {
+             let room = card_w - text_x - end;
+             let narrowest = if one_line {
+                 title_w
+@@ -1836,6 +1838,7 @@ fn draw_row(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top: f3
+             lay.draw_value(c, t, f, chev_left - m.value_gap, cy, tone.value);
+         }
+         Trail::Text(_) => lay.draw_value(c, t, f, right - m.inner, cy, tone.value),
++        Trail::Link(_) => lay.draw_value(c, t, f, right - m.inner, cy, t.pal.accent),
+         Trail::Switch(on) => switch(c, t, right - m.inner, cy, on),
+         Trail::Badge(s) => {
+             let (bw, bh) = (m.badge_w, m.badge_h);
+diff --git a/crates/skyward/Cargo.toml b/crates/skyward/Cargo.toml
+index 7a1258c..616e835 100644
+--- a/crates/skyward/Cargo.toml
++++ b/crates/skyward/Cargo.toml
+@@ -40,10 +40,11 @@ skyward-backup = { path = "../skyward-backup" }
+ skyward-binder = { path = "../skyward-binder" }
+ skyward-crypto = { path = "../skyward-crypto" }
+ skyward-files = { path = "../skyward-files" }
+-zip = { version = "8.6.0", default-features = false }
++zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+ libc = { workspace = true }
+ procfs = { version = "0.18.0", default-features = false }
+ skyward-ui = { path = "../skyward-ui" }
++skyward-plugin = { path = "../skyward-plugin" }
+ skyward-mtp = { path = "../skyward-mtp" }
+ skyward-omapi = { path = "../skyward-omapi" }
+ skyward-programs = { path = "../skyward-programs" }
+diff --git a/crates/skyward/src/catalog.rs b/crates/skyward/src/catalog.rs
+new file mode 100755
+index 0000000..ffcd958
+--- /dev/null
++++ b/crates/skyward/src/catalog.rs
+@@ -0,0 +1,109 @@
++//! The plug-in store's list, asked of its home on the net when the store
++//! tab opens. The answer comes back to the screen as an event.
++
++use anyhow::{Context, Result, ensure};
++use skyward_net::http::{self, Servers};
++use skyward_plugin::Entry;
++use std::io::Read;
++use std::os::fd::RawFd;
++
++/// A screenshot is at most this large. A larger answer is a picture the
++/// recovery cannot draw anyway, so the worker stops reading it.
++const SHOT_LIMIT: u64 = 8 << 20;
++
++/// What the asking thread tells the screen.
++pub enum Event {
++    /// The offers the store listed, or why they could not be read.
++    Loaded(Result<Vec<Entry>, String>),
++    /// One screenshot, named by the URL that was asked for so a late answer
++    /// for another plug-in cannot be drawn on the wrong page.
++    Shot { key: String, answer: Result<Vec<u8>, String> },
++}
++
++/// The thread asking the store, and the events it has told.
++pub struct Worker {
++    worker: skyward_sys::worker::Worker<Event>,
++    /// The screenshot this worker asks for, when it is not the catalogue.
++    shot: Option<String>,
++}
++
++impl Worker {
++    /// Ask the store for its list, looking names up in the servers the
++    /// network joined gave.
++    pub fn start(servers: Servers, locale: String) -> Result<Self> {
++        let worker = skyward_sys::worker::Worker::start("catalog", move |teller| {
++            let agent = http::agent(servers);
++            let answer = fetch(&agent, &locale).map_err(|e| format!("{e:#}"));
++            teller.tell(Event::Loaded(answer));
++        })
++        .context("start the plug-in store's thread")?;
++        Ok(Self { worker, shot: None })
++    }
++
++    /// Ask one plug-in's screenshot in the background. The page drawing it
++    /// keeps running while the answer is on its way.
++    pub fn start_shot(servers: Servers, url: String) -> Result<Self> {
++        let asked = url.clone();
++        let worker = skyward_sys::worker::Worker::start("screenshot", move |teller| {
++            let agent = http::agent(servers);
++            let answer = fetch_shot(&agent, &asked).map_err(|e| format!("{e:#}"));
++            teller.tell(Event::Shot { key: asked, answer });
++        })
++        .context("start the plug-in screenshot's thread")?;
++        Ok(Self { worker, shot: Some(url) })
++    }
++
++    /// The screenshot this worker is fetching, if it is one.
++    pub fn shot(&self) -> Option<&str> {
++        self.shot.as_deref()
++    }
++
++    /// Whether the fetch has ended and the worker can be let go.
++    pub fn ended(&self) -> bool {
++        self.worker.ended()
++    }
++
++    /// Readable while events wait.
++    pub fn fd(&self) -> RawFd {
++        self.worker.fd()
++    }
++
++    /// The events since the last call.
++    pub fn events(&self) -> Vec<Event> {
++        self.worker.events()
++    }
++}
++
++/// Read one screenshot, in the worker rather than the UI's own loop.
++fn fetch_shot(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
++    let mut response = agent
++        .get(url)
++        .header("Accept", "image/png,image/*")
++        .header("User-Agent", "Skyward")
++        .call()
++        .with_context(|| format!("ask {url}"))?;
++    let status = response.status();
++    ensure!(status.is_success(), "{url} answered {status}");
++    let mut bytes = Vec::new();
++    response.body_mut().with_config().limit(SHOT_LIMIT).reader().read_to_end(&mut bytes).with_context(|| format!("read {url}"))?;
++    ensure!(!bytes.is_empty(), "{url} sent an empty picture");
++    Ok(bytes)
++}
++
++/// Download and parse the store's catalogue.
++fn fetch(agent: &ureq::Agent, locale: &str) -> Result<Vec<Entry>> {
++    let url = skyward_plugin::CATALOG_URL;
++    let mut response = agent
++        .get(url)
++        .header("Accept", "application/json")
++        .header("User-Agent", "Skyward")
++        .call()
++        .with_context(|| format!("ask {url}"))?;
++    let status = response.status();
++    let body = response
++        .body_mut()
++        .read_to_string()
++        .with_context(|| format!("read the answer of {url}"))?;
++    ensure!(status.is_success(), "{url} answered {status}");
++    skyward_plugin::parse_catalog(body.as_bytes(), locale).map_err(anyhow::Error::msg)
++}
+diff --git a/crates/skyward/src/main.rs b/crates/skyward/src/main.rs
+index 97b67a6..dd0f60d 100644
+--- a/crates/skyward/src/main.rs
++++ b/crates/skyward/src/main.rs
+@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
+ #[cfg(target_os = "android")]
+ mod backup;
+ #[cfg(target_os = "android")]
++mod catalog;
++#[cfg(target_os = "android")]
+ mod decrypt;
+ #[cfg(target_os = "android")]
+ mod filework;
+@@ -24,6 +26,10 @@ mod merge;
+ #[cfg(target_os = "android")]
+ mod partwork;
+ #[cfg(target_os = "android")]
++mod plugin_install;
++#[cfg(target_os = "android")]
++mod plugin_manifest;
++#[cfg(target_os = "android")]
+ mod pty;
+ #[cfg(target_os = "android")]
+ mod readings;
+diff --git a/crates/skyward/src/plugin_install.rs b/crates/skyward/src/plugin_install.rs
+new file mode 100644
+index 0000000..f320330
+--- /dev/null
++++ b/crates/skyward/src/plugin_install.rs
+@@ -0,0 +1,173 @@
++//! Installing a plug-in the store offers: fetch its package off the net,
++//! check the size and digest the store gave, then unpack it beside the
++//! other plug-ins in the phone's shared storage. All of it runs on its own
++//! thread so the pages keep drawing while the package comes in.
++
++use anyhow::{Context, Result, ensure};
++use skyward_net::download::{self, Sum};
++use skyward_net::http::{self, Servers};
++use skyward_plugin::safe_id;
++use skyward_sys::worker::{Teller, Worker as Thread};
++use std::fs::{self, File};
++use std::io;
++use std::os::fd::RawFd;
++use std::path::{Component, Path, PathBuf};
++use std::sync::atomic::AtomicBool;
++use std::time::{Duration, Instant};
++
++/// How often the page is told how far the download has come.
++const PROGRESS_EVERY: Duration = Duration::from_millis(150);
++
++/// What the installing thread tells the pages.
++pub enum Event {
++    /// Bytes downloaded so far, with the length the store said to expect.
++    Progress { id: String, done: u64, total: u64 },
++    /// The package is installed, or why it could not be.
++    Done { id: String, result: Result<(), String> },
++}
++
++/// One install in progress.
++pub struct Worker {
++    thread: Thread<Event>,
++    id: String,
++}
++
++impl Worker {
++    /// Fetch `url` and unpack it into `root/<id>`, telling the pages as it
++    /// goes. `size` and `sha256` come from the same catalog entry as `url`.
++    pub fn start(servers: Servers, id: String, url: String, size: u64, sha256: String, root: PathBuf) -> Result<Self> {
++        let asked = id.clone();
++        let thread = Thread::start("plug-in install", move |teller| {
++            let answer = install(&teller, servers, &id, &url, size, &sha256, &root);
++            if let Err(why) = &answer {
++                let _ = skyward_sys::kmsg(&format!("installing plug-in {id}: {why:#}"));
++            }
++            teller.tell(Event::Done { id, result: answer.map_err(|e| format!("{e:#}")) });
++        })
++        .context("start the plug-in install's thread")?;
++        Ok(Self { thread, id: asked })
++    }
++
++    /// The plug-in this thread installs.
++    pub fn id(&self) -> &str {
++        &self.id
++    }
++
++    /// Readable while events wait.
++    pub fn fd(&self) -> RawFd {
++        self.thread.fd()
++    }
++
++    /// The events since the last call.
++    pub fn events(&self) -> Vec<Event> {
++        self.thread.events()
++    }
++}
++
++/// Do the work, keeping the thread's teller for progress reports.
++fn install(teller: &Teller<Event>, servers: Servers, id: &str, url: &str, size: u64, sha256: &str, root: &Path) -> Result<()> {
++    ensure!(safe_id(id), "the store gave an id that is not one folder name: {id}");
++    ensure!(size > 0, "the store did not say how large the package is");
++    ensure!(
++        sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()),
++        "the store did not give a SHA-256 for the package"
++    );
++
++    let cache = root.join(".downloads");
++    fs::create_dir_all(&cache).with_context(|| format!("make {}", cache.display()))?;
++    let package = cache.join(format!("{id}.zip"));
++    let agent = http::agent(servers);
++    let stop = AtomicBool::new(false);
++    let who = id.to_string();
++    let progress_teller = teller.clone();
++    let mut told_at = Instant::now() - PROGRESS_EVERY;
++    let mut progress = |state: download::Progress| {
++        let (done, total) = match state {
++            download::Progress::Checking { done, total } | download::Progress::Downloading { done, total } => (done, total),
++        };
++        if told_at.elapsed() >= PROGRESS_EVERY || done == total {
++            told_at = Instant::now();
++            progress_teller.tell(Event::Progress { id: who.clone(), done, total });
++        }
++    };
++
++    // `fetch` carries on from a part left by an earlier try, and checks the
++    // digest before it gives the package its own name.
++    let result = download::fetch(&agent, url, &package, &Sum::Sha256(sha256.to_string()), Some(size), &stop, &mut progress);
++    if let Err(why) = result {
++        let _ = fs::remove_file(&package);
++        return Err(why.context("download the plug-in package"));
++    }
++
++    let actual = fs::metadata(&package).with_context(|| format!("read {}", package.display()))?.len();
++    ensure!(actual == size, "the package is {actual} bytes and the store says {size}");
++
++    let target = root.join(id);
++    if let Err(why) = unpack(&package, &target, id) {
++        let _ = fs::remove_file(&package);
++        return Err(why);
++    }
++    let _ = fs::remove_file(&package);
++    Ok(())
++}
++
++/// Unpack into a neighbouring folder first, so a failed package never
++/// leaves half of itself where a plug-in is expected to be.
++fn unpack(package: &Path, target: &Path, id: &str) -> Result<()> {
++    let root = target.parent().context("a plug-in lives in a folder")?;
++    let temp = root.join(format!(".{id}.unpack"));
++    if temp.exists() {
++        fs::remove_dir_all(&temp).with_context(|| format!("clear {}", temp.display()))?;
++    }
++    fs::create_dir_all(&temp).with_context(|| format!("make {}", temp.display()))?;
++
++    let done = (|| -> Result<()> {
++        let file = File::open(package).with_context(|| format!("open {}", package.display()))?;
++        let mut archive = zip::ZipArchive::new(file).context("read the plug-in package as a zip")?;
++        for index in 0..archive.len() {
++            let mut item = archive.by_index(index).context("read an entry of the plug-in package")?;
++            let name = item.name().to_string();
++            if item.is_dir() {
++                continue;
++            }
++            let relative = Path::new(&name);
++            // Nothing in a store package may write outside the plug-in's
++            // own folder, whatever name the zip gives it.
++            ensure!(
++                !relative.is_absolute() && relative.components().all(|c| matches!(c, Component::Normal(_))),
++                "the package names an unsafe path: {name}"
++            );
++            let out = temp.join(relative);
++            if let Some(parent) = out.parent() {
++                fs::create_dir_all(parent).with_context(|| format!("make {}", parent.display()))?;
++            }
++            let mut written = File::create(&out).with_context(|| format!("write {}", out.display()))?;
++            io::copy(&mut item, &mut written).with_context(|| format!("unpack {name}"))?;
++        }
++        ensure!(temp.join("plugin.json").is_file(), "the package has no plugin.json");
++        if target.exists() {
++            fs::remove_dir_all(target).with_context(|| format!("remove the old {}", target.display()))?;
++        }
++        fs::rename(&temp, target).with_context(|| format!("name {} {}", temp.display(), target.display()))?;
++        Ok(())
++    })();
++
++    if done.is_err() {
++        let _ = fs::remove_dir_all(&temp);
++    }
++    done
++}
++
++/// Take an installed plug-in away, and the package left for it.
++pub fn uninstall(root: &Path, id: &str) -> Result<()> {
++    ensure!(safe_id(id), "the plug-in gave an id that is not one folder name: {id}");
++    let dir = root.join(id);
++    if dir.is_dir() {
++        fs::remove_dir_all(&dir).with_context(|| format!("remove {}", dir.display()))?;
++    }
++    let package = root.join(".downloads").join(format!("{id}.zip"));
++    if package.is_file() {
++        let _ = fs::remove_file(&package);
++    }
++    Ok(())
++}
+diff --git a/crates/skyward/src/plugin_manifest.rs b/crates/skyward/src/plugin_manifest.rs
+new file mode 100644
+index 0000000..f653229
+--- /dev/null
++++ b/crates/skyward/src/plugin_manifest.rs
+@@ -0,0 +1,82 @@
++//! A plug-in's own `plugin.json`, asked of the URL the store's catalogue
++//! gave and read for the language the user chose, off the UI loop.
++//!
++//! The detail page draws the summary and description from this answer, not
++//! from the words the catalogue keeps for its own list.
++
++use anyhow::{Context, Result, ensure};
++use skyward_net::http::{self, Servers};
++use skyward_plugin::ManifestWords;
++use std::io::Read;
++use std::os::fd::RawFd;
++
++/// A manifest is a small text file; a larger answer is not one to draw.
++const LIMIT: u64 = 1 << 20;
++
++/// What the asking thread tells the screen.
++pub enum Event {
++    Loaded { id: String, answer: Result<ManifestWords, String> },
++}
++
++/// The thread asking one plug-in for its own words, and its id so a page
++/// that left cannot be answered by a late one.
++pub struct Worker {
++    id: String,
++    worker: skyward_sys::worker::Worker<Event>,
++}
++
++impl Worker {
++    pub fn start(servers: Servers, id: String, url: String, locale: String) -> Result<Self> {
++        let asked = id.clone();
++        let worker = skyward_sys::worker::Worker::start("plugin-manifest", move |teller| {
++            let agent = http::agent(servers);
++            let answer = fetch(&agent, &url)
++                .and_then(|bytes| skyward_plugin::parse_manifest(&bytes, &locale).map_err(anyhow::Error::msg))
++                .map_err(|e| format!("{e:#}"));
++            teller.tell(Event::Loaded { id: asked, answer });
++        })
++        .context("start the plug-in manifest's thread")?;
++        Ok(Self { id, worker })
++    }
++
++    /// The plug-in this answer belongs to.
++    pub fn id(&self) -> &str {
++        &self.id
++    }
++
++    /// Whether the fetch has ended and the worker can be let go.
++    pub fn ended(&self) -> bool {
++        self.worker.ended()
++    }
++
++    /// Readable while events wait.
++    pub fn fd(&self) -> RawFd {
++        self.worker.fd()
++    }
++
++    /// The events since the last call.
++    pub fn events(&self) -> Vec<Event> {
++        self.worker.events()
++    }
++}
++
++/// Read one manifest, on the asking thread rather than the UI's own loop.
++fn fetch(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
++    let mut response = agent
++        .get(url)
++        .header("Accept", "application/json")
++        .header("User-Agent", "Skyward")
++        .call()
++        .with_context(|| format!("ask {url}"))?;
++    let status = response.status();
++    ensure!(status.is_success(), "{url} answered {status}");
++    let mut bytes = Vec::new();
++    response
++        .body_mut()
++        .with_config()
++        .limit(LIMIT)
++        .reader()
++        .read_to_end(&mut bytes)
++        .with_context(|| format!("read the answer of {url}"))?;
++    Ok(bytes)
++}
+diff --git a/crates/skyward/src/ui.rs b/crates/skyward/src/ui.rs
+index ac4b9d7..3bcfa31 100644
+--- a/crates/skyward/src/ui.rs
++++ b/crates/skyward/src/ui.rs
+@@ -1,4 +1,5 @@
+ use crate::backup;
++use crate::catalog;
+ use crate::decrypt::{self, Decryptor};
+ use crate::filework;
+ use crate::haptics::Haptics;
+@@ -6,6 +7,8 @@ use crate::relabel;
+ use crate::input::{monotonic_ms, Event, Inputs};
+ use crate::merge;
+ use crate::partwork;
++use crate::plugin_install;
++use crate::plugin_manifest;
+ use crate::pty;
+ use crate::readings::{Reading, Readings};
+ use crate::secure;
+@@ -43,6 +46,7 @@ use skyward_ui::app::{
+     Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
+ };
+ use skyward_ui::fmt::TimeZone;
++use skyward_ui::plugin_net;
+ use skyward_ui::settings::{Keeper, Kept};
+ use skyward_ui::surface::kms::KmsSurface;
+ use skyward_ui::{Canvas, Fonts, Lang, Surface};
+@@ -1387,6 +1391,18 @@ struct Pages<'a> {
+     /// scans: those kept that hide their names.
+     named: Vec<Vec<u8>>,
+     scanned_at: Instant,
++    /// Asking the plug-in store for its list of offers.
++    cataloger: Option<catalog::Worker>,
++    /// Screenshots being fetched for plug-in detail pages, off the UI loop.
++    shots: Vec<catalog::Worker>,
++    /// Plug-in descriptions being fetched for detail pages, off the UI loop.
++    manifests: Vec<plugin_manifest::Worker>,
++    /// Downloading and unpacking a plug-in package off the UI loop.
++    plugin_installer: Option<plugin_install::Worker>,
++    /// An uninstall already asked for, until its folder is gone.
++    uninstalling: Option<String>,
++    /// Effects the worker threads told about since the last input.
++    queued: VecDeque<Effect>,
+     /// Asking the update server, and downloading the full package.
+     checker: Option<updates::Worker>,
+     downloader: Option<updates::Worker>,
+@@ -1655,6 +1671,12 @@ impl<'a> Pages<'a> {
+             wlan: None,
+             named: Vec::new(),
+             scanned_at: Instant::now(),
++            cataloger: None,
++            shots: Vec::new(),
++            manifests: Vec::new(),
++            plugin_installer: None,
++            uninstalling: None,
++            queued: VecDeque::new(),
+             checker: None,
+             downloader: None,
+             skyward_checker: None,
+@@ -1670,6 +1692,9 @@ impl<'a> Pages<'a> {
+     /// start left under way, and bring the port and the WLAN to where the
+     /// pages start from.
+     fn begin(&mut self) -> Result<()> {
++        // The plug-ins ask the network through this channel, whose wake
++        // pipe the loop listens to from the first turn on.
++        plugin_net::start(self.servers.clone())?;
+         let cfg = self.cfg;
+         match &self.request.work {
+             Work::WipeData { reformat } => {
+@@ -1868,6 +1893,11 @@ impl<'a> Pages<'a> {
+         self.systems_told(now)?;
+         self.wlan_told(now)?;
+         self.keep_settings(now)?;
++        self.catalog_told(now);
++        self.plugin_net_told();
++        self.shots_told()?;
++        self.manifest_told(now);
++        self.plugin_install_told(now)?;
+         self.updates_told(now)?;
+         self.skyward_told(now)?;
+         self.decrypt_told(now)?;
+@@ -2062,6 +2092,21 @@ impl<'a> Pages<'a> {
+         if let Some(w) = &self.wlan {
+             fds.push(w.fd());
+         }
++        if let Some(c) = &self.cataloger {
++            fds.push(c.fd());
++        }
++        for shot in &self.shots {
++            fds.push(shot.fd());
++        }
++        for manifest in &self.manifests {
++            fds.push(manifest.fd());
++        }
++        if let Some(p) = &self.plugin_installer {
++            fds.push(p.fd());
++        }
++        if let Some(fd) = plugin_net::fd() {
++            fds.push(fd);
++        }
+         if let Some(c) = &self.checker {
+             fds.push(c.fd());
+         }
+@@ -2096,6 +2141,10 @@ impl<'a> Pages<'a> {
+             || self.merger.is_some()
+             || self.decryptor.is_some()
+             || self.part_worker.is_some()
++            || self.cataloger.is_some()
++            || plugin_net::busy()
++            || !self.shots.is_empty()
++            || !self.manifests.is_empty()
+             || self.checker.is_some()
+             || self.downloader.is_some()
+             || self.skyward_checker.is_some()
+@@ -2565,6 +2614,103 @@ impl Pages<'_> {
+         Ok(())
+     }
+ 
++    /// What asking the plug-in store told: the offers to draw, or why
++    /// nothing could be read.
++    fn catalog_told(&mut self, now: u64) {
++        let told = self.cataloger.as_ref().map(catalog::Worker::events).unwrap_or_default();
++        let mut ended = false;
++        for ev in told {
++            match ev {
++                catalog::Event::Loaded(answer) => {
++                    match answer {
++                        Ok(offers) => self.app.set_store(offers),
++                        Err(why) => self.app.catalog_failed(&why, now),
++                    }
++                    ended = true;
++                }
++                catalog::Event::Shot { .. } => {}
++            }
++        }
++        if ended {
++            self.cataloger = None;
++        }
++    }
++
++    /// What a plug-in's GET told: its answer is kept for the plug-in's
++    /// next render, and the page is drawn again so that render happens.
++    fn plugin_net_told(&mut self) {
++        if plugin_net::told() {
++            self.app.redraw();
++        }
++    }
++
++    /// What the screenshot workers told: the picture for the detail page,
++    /// or why the store did not have it. The page shows its default tile.
++    fn shots_told(&mut self) -> Result<()> {
++        for ev in self.shots.iter().flat_map(catalog::Worker::events) {
++            match ev {
++                catalog::Event::Shot { key, answer } => match answer {
++                    Ok(bytes) => self.app.set_plugin_shot(key, Ok(bytes)),
++                    Err(why) => {
++                        skyward_sys::kmsg(&format!("plug-in screenshot {key}: {why}"))?;
++                        self.app.set_plugin_shot(key, Err(why));
++                    }
++                },
++                catalog::Event::Loaded(_) => {}
++            }
++        }
++        self.shots.retain(|shot| !catalog::Worker::ended(shot));
++        Ok(())
++    }
++
++    /// What the plug-in manifest workers told: the words a plug-in's own
++    /// `plugin.json` holds in the language the user chose.
++    fn manifest_told(&mut self, now: u64) {
++        for event in self.manifests.iter().flat_map(plugin_manifest::Worker::events) {
++            match event {
++                plugin_manifest::Event::Loaded { id, answer } => match answer {
++                    Ok(words) => self.app.set_plugin_manifest(&id, words),
++                    Err(why) => self.app.catalog_failed(&format!("plug-in {id} manifest: {why}"), now),
++                },
++            }
++        }
++        self.manifests.retain(|worker| !plugin_manifest::Worker::ended(worker));
++    }
++
++    /// What the plug-in installer told: how far the package came, and
++    /// whether it is now unpacked on the phone.
++    fn plugin_install_told(&mut self, now: u64) -> Result<()> {
++        let Some(worker) = &self.plugin_installer else {
++            return Ok(());
++        };
++        let wanted = worker.id().to_string();
++        let told = worker.events();
++        let mut ended = false;
++        for event in told {
++            match event {
++                plugin_install::Event::Progress { id, done, total } if id == wanted => {
++                    let percent = done.saturating_mul(100).checked_div(total).unwrap_or(0).min(100) as u8;
++                    self.app.plugin_install_progress(percent);
++                }
++                plugin_install::Event::Done { id, result } if id == wanted => {
++                    let why = result.err();
++                    self.app.plugin_install_done(&id, why.as_deref(), now);
++                    ended = true;
++                    // The installed list and the button both follow what
++                    // is now on the phone, not what the store said.
++                    if why.is_none() {
++                        self.queued.push_back(Effect::ReadPlugins);
++                    }
++                }
++                plugin_install::Event::Progress { .. } | plugin_install::Event::Done { .. } => {}
++            }
++        }
++        if ended {
++            self.plugin_installer = None;
++        }
++        Ok(())
++    }
++
+     /// What asking the update server, and downloading the system's full
+     /// package, told.
+     fn updates_told(&mut self, now: u64) -> Result<()> {
+@@ -2827,7 +2973,8 @@ impl Pages<'_> {
+     /// Do what the pages ask for, in the order they ask; what they ask for
+     /// in answer to the work done goes on after it.
+     fn carry_out(&mut self, effects: Vec<Effect>, now: u64) -> Result<()> {
+-        let mut queue = VecDeque::from(effects);
++        let mut queue = std::mem::take(&mut self.queued);
++        queue.extend(effects);
+         while let Some(fx) = queue.pop_front() {
+             eprintln!("effect {fx:?}");
+             queue.extend(self.effect(fx, now)?);
+@@ -2933,6 +3080,65 @@ impl Pages<'_> {
+                 self.decryptor = Some(Decryptor::start(job)?);
+             }
+             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
++            Effect::ReadPlugins => {
++                let root = Path::new(skyward_crypto::data::SDCARD).join("skyward").join("plugins");
++                let locale = skyward_plugin::locale_for(self.app.state.lang.tag());
++                self.app.set_plugins(skyward_plugin::discover(&root, locale));
++            }
++            // The detail page asks whether its own plug-in is on the phone
++            // before it draws a button. The folder itself is the answer:
++            // it is exactly what an Uninstall takes away.
++            Effect::CheckPlugInInstalled { id } => {
++                let root = Path::new(skyward_crypto::data::SDCARD).join("skyward").join("plugins");
++                let there = skyward_plugin::safe_id(&id) && root.join(&id).is_dir();
++                self.app.set_plugin_installed(&id, there);
++            }
++            // A second ask while one is on its way needs no thread of its
++            // own; the list coming back answers both.
++            Effect::FetchCatalog if self.cataloger.is_none() => {
++                let locale = skyward_plugin::locale_for(self.app.state.lang.tag()).to_string();
++                self.cataloger = Some(catalog::Worker::start(self.servers.clone(), locale)?);
++            }
++            Effect::FetchCatalog => {}
++            // One screenshot at a time for each URL. A previous, slower
++            // answer has no page to draw on once another is opened.
++            Effect::FetchScreenshot { url } if self.shots.iter().any(|w| w.shot() == Some(url.as_str())) => {}
++            Effect::FetchScreenshot { url } => {
++                if self.shots.len() >= 2 {
++                    self.shots.remove(0);
++                }
++                self.shots.push(catalog::Worker::start_shot(self.servers.clone(), url)?);
++            }
++            // One manifest at a time for each plug-in; the page shows
++            // its loading words until this answer comes back.
++            Effect::FetchManifest { id, url: _ } if self.manifests.iter().any(|w| w.id() == id) => {}
++            Effect::FetchManifest { id, url } => {
++                if self.manifests.len() >= 2 {
++                    self.manifests.remove(0);
++                }
++                let locale = skyward_plugin::locale_for(self.app.state.lang.tag()).to_string();
++                self.manifests.push(plugin_manifest::Worker::start(self.servers.clone(), id, url, locale)?);
++            }
++            Effect::InstallPlugIn { id, url, size, sha256 } => {
++                ensure!(self.plugin_installer.is_none(), "a plug-in is being installed already");
++                ensure!(skyward_plugin::safe_id(&id), "the store gave an unsafe plug-in id");
++                let root = Path::new(skyward_crypto::data::SDCARD).join("skyward").join("plugins");
++                self.plugin_installer =
++                    Some(plugin_install::Worker::start(self.servers.clone(), id, url, size, sha256, root)?);
++            }
++            Effect::UninstallPlugIn { id } => {
++                if self.uninstalling.is_some() {
++                    return Ok(Vec::new());
++                }
++                ensure!(skyward_plugin::safe_id(&id), "the plug-in gave an unsafe id");
++                self.uninstalling = Some(id.clone());
++                let root = Path::new(skyward_crypto::data::SDCARD).join("skyward").join("plugins");
++                let removed = plugin_install::uninstall(&root, &id).map_err(|e| format!("{e:#}"));
++                self.uninstalling = None;
++                let why = removed.err();
++                self.app.plugin_uninstall_done(&id, why.as_deref(), now);
++                return Ok(if why.is_none() { vec![Effect::ReadPlugins] } else { Vec::new() });
++            }
+             Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,
+             Effect::Paste { op, paths, into, clash } => self.paste(op, paths, into, clash, now)?,
+             Effect::Delete(paths) => {
+-- 
+2.43.0
+
