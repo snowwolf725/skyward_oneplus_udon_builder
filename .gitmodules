@@ -1,4 +1,4 @@
 [submodule "skyward"]
 	path = skyward
 	url = https://github.com/snowwolf725/skyward.git
-	branch = feat-qemu
+	branch = feat-plugin
