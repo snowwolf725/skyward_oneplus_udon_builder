@@ -1,4 +1,4 @@
-From d0bfcc60fc18335150599e00ce564907cc3cdc5c Mon Sep 17 00:00:00 2001
+From 324cfc3b75fc7eb730315c64f4ea5d83a6c6ad01 Mon Sep 17 00:00:00 2001
 From: rebuilder <rebuilder@local>
 Date: Sun, 27 Dec 2026 18:56:41 +0800
 Subject: [PATCH] step 0001-Patch-Oneplus.patch
@@ -15,8 +15,7 @@ Subject: [PATCH] step 0001-Patch-Oneplus.patch
  crates/skyward/src/haptics.rs         | 16 ++++++-
  crates/skyward/src/input.rs           | 46 ++++++++++++++++---
  crates/skyward/src/main.rs            | 27 +++++++++---
- crates/skyward/src/ui.rs              | 21 +++++----
- 12 files changed, 221 insertions(+), 53 deletions(-)
+ 11 files changed, 208 insertions(+), 45 deletions(-)
 
 diff --git a/crates/skyward-config/src/lib.rs b/crates/skyward-config/src/lib.rs
 index 0827895..a59e230 100644
@@ -583,62 +582,3 @@ index 584ac30..f22ea1b 100644
          skyward_sys::kmsg(&format!(
              "{} {} recovery up, misc command {:?} args {:?}, asking for {:?}",
              cfg.device.codename,
-diff --git a/crates/skyward/src/ui.rs b/crates/skyward/src/ui.rs
-index 80aa9c5..e62697e 100644
---- a/crates/skyward/src/ui.rs
-+++ b/crates/skyward/src/ui.rs
-@@ -168,18 +168,19 @@ fn normal_max(max: u32) -> Result<u32> {
-         .map(|e| e.map(|e| e.path().join(name)))
-         .collect::<std::io::Result<Vec<_>>>()?
-         .into_iter()
--        .find(|p| p.is_dir())
--        .ok_or_else(|| anyhow!("panel {name} is not in the device tree"))?;
-+        .find(|p| p.is_dir());
-+    // Panels whose driver leaves no node behind, as OnePlus's does, keep
-+    // their whole range as the normal maximum.
-+    let Some(node) = node else { return Ok(max) };
-     let cell = |prop: &str| -> Result<u32> {
-         let path = node.join(prop);
-         let bytes = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-         let cell: [u8; 4] = bytes.as_slice().try_into().map_err(|_| anyhow!("{} is not one cell", path.display()))?;
-         Ok(u32::from_be_bytes(cell))
-     };
--    let (normal, full) = NORMAL_MAX
--        .iter()
--        .find(|(normal, _)| node.join(normal).exists())
--        .with_context(|| format!("panel {name} gives its normal maximum as none of {NORMAL_MAX:?}"))?;
-+    let Some((normal, full)) = NORMAL_MAX.iter().find(|(normal, _)| node.join(normal).exists()) else {
-+        return Ok(max);
-+    };
-     let (normal, full) = (cell(normal)?, cell(full)?);
-     ensure!(normal > 0 && normal <= full, "panel {name}: normal maximum {normal} out of {full}");
-     Ok((f64::from(max) * f64::from(normal) / f64::from(full)).round() as u32)
-@@ -187,6 +188,9 @@ fn normal_max(max: u32) -> Result<u32> {
- 
- /// Leave recovery for the chosen target.
- fn power(target: Target) -> Result<()> {
-+    // Init unmounts what the recovery mounted before it acts; a /data that
-+    // is still mounted would leave its shutdown waiting forever.
-+    let _ = skyward_crypto::data::close();
-     skyward_sys::power(match target {
-         Target::System => Power::System,
-         Target::Recovery => Power::Recovery,
-@@ -1457,7 +1461,8 @@ impl<'a> Pages<'a> {
-             surface.settle()?;
-         }
-         eprintln!("display {}", surface.describe());
--        let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
-+        skyward_sys::kmsg(&format!("display {}", surface.describe()))?;
-+        let inputs = Inputs::open(w, h, &cfg.touch)?;
-         let started = Instant::now();
-         let control = Control::open()?;
-         let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {
-@@ -1557,7 +1562,7 @@ impl<'a> Pages<'a> {
-         let fastboot = first == Screen::Fastboot;
-         let port_at = Instant::now();
-         let mut transfer: Option<Transfer> = None;
--        if app.state.file_transfer {
-+        if cfg.device.mtp && app.state.file_transfer {
-             match Transfer::start(cfg, &info, app.state.zone()) {
-                 Ok(t) => transfer = Some(t),
-                 Err(e) => {

@@ -1,4 +1,4 @@
-From 2b9062a0ef7cbc6838a37f239fc31b7a946527d6 Mon Sep 17 00:00:00 2001
+From 409a7286ea77dffcaf69ba97374dd7099917395f Mon Sep 17 00:00:00 2001
 From: rebuilder <rebuilder@local>
 Date: Sun, 27 Dec 2026 18:56:41 +0800
 Subject: [PATCH] step 0004-Disable-phoenix_recovery.patch

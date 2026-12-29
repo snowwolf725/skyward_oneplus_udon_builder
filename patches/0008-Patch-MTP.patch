@@ -1,4 +1,4 @@
-From 20f39bb52a31e77270dc13a089d4f1651e5edba6 Mon Sep 17 00:00:00 2001
+From 99130ad40a4b0d8f8218fba9807c47dad262519c Mon Sep 17 00:00:00 2001
 From: rebuilder <rebuilder@local>
 Date: Sun, 27 Dec 2026 18:56:41 +0800
 Subject: [PATCH] step 0008-Patch-MTP.patch
@@ -6,8 +6,7 @@ Subject: [PATCH] step 0008-Patch-MTP.patch
 ---
  crates/skyward-pack/src/mtp.rc | 46 +++++++++++++++++++++++++++++-----
  crates/skyward-sys/src/usb.rs  |  8 ++++++
- crates/skyward/src/ui.rs       |  5 +++-
- 3 files changed, 52 insertions(+), 7 deletions(-)
+ 2 files changed, 48 insertions(+), 6 deletions(-)
 
 diff --git a/crates/skyward-pack/src/mtp.rc b/crates/skyward-pack/src/mtp.rc
 index 604f7f2..b5f7354 100644
@@ -100,19 +99,3 @@ index ae0c170..e673051 100644
      set_prop("sys.usb.config", config)?;
      wait_prop("sys.usb.state", config, timeout)?;
      if config == "none" {
-diff --git a/crates/skyward/src/ui.rs b/crates/skyward/src/ui.rs
-index e62697e..38772e7 100644
---- a/crates/skyward/src/ui.rs
-+++ b/crates/skyward/src/ui.rs
-@@ -3719,7 +3719,10 @@ impl Pages<'_> {
-                     self.app.report(&skyward_ui::fmt::transfer_left_on(self.app.state.lang, &format!("{e:#}")), now);
-                 }
-             }
--            (on, t) => unreachable!("the switch turned file transfer {on} while it was {}", t.is_some()),
-+            (on, t) => {
-+                let running = if t.is_some() { "on" } else { "off" };
-+                skyward_sys::kmsg(&format!("file transfer switch {on} but the service is {running}"))?;
-+            }
-         }
-         Ok(())
-     }

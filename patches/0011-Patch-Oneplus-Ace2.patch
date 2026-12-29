@@ -1,7 +1,24 @@
-From e45145d2ceb4c8234a52b3247fa49d273eb70dab Mon Sep 17 00:00:00 2001
+From dec3afc305ed6a85fd7aef26f8e8e64a31de3b24 Mon Sep 17 00:00:00 2001
 From: rebuilder <rebuilder@local>
 Date: Sun, 27 Dec 2026 18:56:42 +0800
 Subject: [PATCH] step 0011-Patch-Oneplus-Ace2.patch
+
+---
+ crates/skyward-binder/src/parcel.rs     |   4 +-
+ crates/skyward-bootimg/src/ramdisk.rs   |  42 +++++++-
+ crates/skyward-config/src/lib.rs        |   7 ++
+ crates/skyward-info/src/lib.rs          |  23 +++-
+ crates/skyward-pack/src/main.rs         |  35 +++++++
+ crates/skyward-programs/src/naming.rs   |   2 +
+ crates/skyward-programs/src/phone.rs    |  15 +++
+ crates/skyward-programs/src/secure.rs   |  41 +++++---
+ crates/skyward-programs/tests/phones.rs |  18 ++--
+ crates/skyward-sys/src/ueventd.rs       |   3 +-
+ crates/skyward-ui/src/app/act.rs        |  21 ++--
+ crates/skyward/src/keys.rs              |  22 +++-
+ crates/skyward/src/secure.rs            | 133 +++++++++++++++++++++++-
+ crates/skyward/src/services.rs          |   7 +-
+ 14 files changed, 324 insertions(+), 49 deletions(-)
 
 diff --git a/crates/skyward-binder/src/parcel.rs b/crates/skyward-binder/src/parcel.rs
 index 0e6e510..9090d04 100644

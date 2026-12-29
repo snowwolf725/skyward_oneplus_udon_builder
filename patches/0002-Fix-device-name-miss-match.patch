@@ -1,4 +1,4 @@
-From 673bdfef813c0adbaafe8768204fc0fd595cd2bf Mon Sep 17 00:00:00 2001
+From aad7e8d83799a1b81653c99c398e36743fe6dd65 Mon Sep 17 00:00:00 2001
 From: rebuilder <rebuilder@local>
 Date: Sun, 27 Dec 2026 18:56:41 +0800
 Subject: [PATCH] step 0002-Fix-device-name-miss-match.patch
