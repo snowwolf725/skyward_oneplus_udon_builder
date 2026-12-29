@@ -1,15 +1,15 @@
-From b68e1574f0c0edda79335f23893869dda9006fa1 Mon Sep 17 00:00:00 2001
-From: SnowWolf725 <snowwolf725@gmail.com>
-Date: Wed, 9 Dec 2026 21:12:07 +0800
-Subject: [PATCH 09/11] Patch OTA
+From 29add9785e08cf249301cfd87248cae9b0846607 Mon Sep 17 00:00:00 2001
+From: rebuilder <rebuilder@local>
+Date: Sun, 27 Dec 2026 18:56:41 +0800
+Subject: [PATCH] step 0009-Patch-OTA.patch
 
 ---
- crates/skyward-install/src/ota.rs |  6 +--
+ crates/skyward-install/src/ota.rs | 10 ++---
  crates/skyward-pack/src/main.rs   | 61 +++++++++++++++++++++++++++++++
- 2 files changed, 64 insertions(+), 3 deletions(-)
+ 2 files changed, 66 insertions(+), 5 deletions(-)
 
 diff --git a/crates/skyward-install/src/ota.rs b/crates/skyward-install/src/ota.rs
-index f0c31e8..1ea9472 100644
+index f0c31e8..bc29893 100644
 --- a/crates/skyward-install/src/ota.rs
 +++ b/crates/skyward-install/src/ota.rs
 @@ -4,16 +4,16 @@
@@ -32,6 +32,19 @@ index f0c31e8..1ea9472 100644
      ]
  }
  
+@@ -123,10 +123,10 @@ mod tests {
+         assert_eq!(
+             arguments("/sideload/package.zip", &update, 9),
+             [
+-                "--payload=file:///sideload/package.zip",
++                "/sideload/package.zip",
+                 "--offset=2365",
+                 "--headers=FILE_HASH=abc=\nFILE_SIZE=7103041280\n",
+-                "--status_fd=9",
++                "9",
+             ]
+         );
+     }
 diff --git a/crates/skyward-pack/src/main.rs b/crates/skyward-pack/src/main.rs
 index 060d02d..e3a6088 100644
 --- a/crates/skyward-pack/src/main.rs
@@ -125,6 +138,3 @@ index 060d02d..e3a6088 100644
  /// Write `bytes`, the image `img` makes, to `out`.
  fn write(out: &Path, img: &BootImage, bytes: &[u8]) -> Result<()> {
      std::fs::write(out, bytes).with_context(|| format!("write {}", out.display()))?;
--- 
-2.43.0
-

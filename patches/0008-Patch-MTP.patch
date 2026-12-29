@@ -1,7 +1,7 @@
-From 0945f23a165bcdad72d2d7d56f923e5b2411b54a Mon Sep 17 00:00:00 2001
-From: SnowWolf725 <snowwolf725@gmail.com>
-Date: Wed, 9 Dec 2026 21:09:22 +0800
-Subject: [PATCH 08/11] Patch MTP
+From 20f39bb52a31e77270dc13a089d4f1651e5edba6 Mon Sep 17 00:00:00 2001
+From: rebuilder <rebuilder@local>
+Date: Sun, 27 Dec 2026 18:56:41 +0800
+Subject: [PATCH] step 0008-Patch-MTP.patch
 
 ---
  crates/skyward-pack/src/mtp.rc | 46 +++++++++++++++++++++++++++++-----
@@ -101,10 +101,10 @@ index ae0c170..e673051 100644
      wait_prop("sys.usb.state", config, timeout)?;
      if config == "none" {
 diff --git a/crates/skyward/src/ui.rs b/crates/skyward/src/ui.rs
-index a12d2c1..b8aa013 100644
+index e62697e..38772e7 100644
 --- a/crates/skyward/src/ui.rs
 +++ b/crates/skyward/src/ui.rs
-@@ -3498,7 +3498,10 @@ impl Pages<'_> {
+@@ -3719,7 +3719,10 @@ impl Pages<'_> {
                      self.app.report(&skyward_ui::fmt::transfer_left_on(self.app.state.lang, &format!("{e:#}")), now);
                  }
              }
@@ -116,6 +116,3 @@ index a12d2c1..b8aa013 100644
          }
          Ok(())
      }
--- 
-2.43.0
-

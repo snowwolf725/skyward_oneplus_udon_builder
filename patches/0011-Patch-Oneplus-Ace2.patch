@@ -1,26 +1,10 @@
-From 83f2686de03d933445fb5c64b407e84c1a182e2b Mon Sep 17 00:00:00 2001
-From: SnowWolf725 <snowwolf725@gmail.com>
-Date: Sat, 12 Dec 2026 22:28:43 +0800
-Subject: [PATCH] Patch Oneplus Ace2
-
----
- crates/skyward-binder/src/parcel.rs   |   2 +-
- crates/skyward-bootimg/src/ramdisk.rs |  42 +++++++-
- crates/skyward-config/src/lib.rs      |   7 ++
- crates/skyward-info/src/lib.rs        |  23 ++++-
- crates/skyward-pack/src/main.rs       |  35 +++++++
- crates/skyward-programs/src/naming.rs |   2 +
- crates/skyward-programs/src/phone.rs  |  15 +++
- crates/skyward-programs/src/secure.rs |  39 +++++---
- crates/skyward-sys/src/ueventd.rs     |   3 +-
- crates/skyward-ui/src/app/act.rs      |  21 ++--
- crates/skyward/src/keys.rs            |  22 ++++-
- crates/skyward/src/secure.rs          | 133 +++++++++++++++++++++++++-
- crates/skyward/src/services.rs        |   7 +-
- 13 files changed, 310 insertions(+), 41 deletions(-)
+From e45145d2ceb4c8234a52b3247fa49d273eb70dab Mon Sep 17 00:00:00 2001
+From: rebuilder <rebuilder@local>
+Date: Sun, 27 Dec 2026 18:56:42 +0800
+Subject: [PATCH] step 0011-Patch-Oneplus-Ace2.patch
 
 diff --git a/crates/skyward-binder/src/parcel.rs b/crates/skyward-binder/src/parcel.rs
-index 0e6e510..8d0161b 100644
+index 0e6e510..9090d04 100644
 --- a/crates/skyward-binder/src/parcel.rs
 +++ b/crates/skyward-binder/src/parcel.rs
 @@ -3,7 +3,7 @@ use anyhow::{bail, Context, Result};
@@ -32,6 +16,15 @@ index 0e6e510..8d0161b 100644
  
  /// Strict mode gathers violations rather than acting on them; a caller with
  /// no policy of its own still sets that bit.
+@@ -312,7 +312,7 @@ mod tests {
+         let mut r = Reader::new(p.bytes());
+         assert_eq!(r.i32().unwrap(), i32::MIN, "strict mode gathers");
+         assert_eq!(r.i32().unwrap(), -1, "no work source");
+-        assert_eq!(r.i32().unwrap(), 0x5245_434f, "the recovery's mark, RECO");
++        assert_eq!(r.i32().unwrap(), 0x5359_5354, "the recovery's mark, SYST");
+         assert_eq!(r.string().unwrap(), "a.b.IC");
+         assert_eq!(r.here(), p.bytes().len(), "the header is all of it");
+     }
 diff --git a/crates/skyward-bootimg/src/ramdisk.rs b/crates/skyward-bootimg/src/ramdisk.rs
 index a266fa3..1f44f5f 100644
 --- a/crates/skyward-bootimg/src/ramdisk.rs
@@ -93,10 +86,10 @@ index a266fa3..1f44f5f 100644
  /// unpacker reads: the magic number, then each 8 MiB of `input` as one LZ4
  /// block with its compressed length before it. The kernel reads the ramdisks
 diff --git a/crates/skyward-config/src/lib.rs b/crates/skyward-config/src/lib.rs
-index 17e699b..43b482f 100644
+index a59e230..e289dd9 100644
 --- a/crates/skyward-config/src/lib.rs
 +++ b/crates/skyward-config/src/lib.rs
-@@ -452,6 +452,13 @@ pub struct Service {
+@@ -486,6 +486,13 @@ pub struct Service {
      /// names it: it keeps these alone, through its change of user.
      #[serde(default)]
      pub capabilities: Vec<String>,
@@ -202,7 +195,7 @@ index e3a6088..155fd19 100644
              let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
              skyward_config::DeviceConfig::load(&config)?;
 diff --git a/crates/skyward-programs/src/naming.rs b/crates/skyward-programs/src/naming.rs
-index 30542fc..b8189b1 100644
+index af16266..82a2be1 100644
 --- a/crates/skyward-programs/src/naming.rs
 +++ b/crates/skyward-programs/src/naming.rs
 @@ -116,6 +116,7 @@ fn run(phone: &Phone, command: &[String]) -> Result<Started> {
@@ -251,7 +244,7 @@ index 6daf1d3..6db9978 100644
          while let Some(path) = waiting.pop_front() {
              if !read.insert(path.clone()) {
 diff --git a/crates/skyward-programs/src/secure.rs b/crates/skyward-programs/src/secure.rs
-index ef5916c..658e15e 100644
+index ef5916c..8db63cf 100644
 --- a/crates/skyward-programs/src/secure.rs
 +++ b/crates/skyward-programs/src/secure.rs
 @@ -84,7 +84,7 @@ const WEAVERS: [(&str, Through, Option<Driver>); 5] = [
@@ -263,17 +256,19 @@ index ef5916c..658e15e 100644
  
  /// The directory for hardware services of the older kind, by the name init
  /// knows it under, and the property it sets once it takes calls.
-@@ -99,8 +99,8 @@ const HARDWARE_DIRECTORY_READY: &str = "hwservicemanager.ready";
+@@ -99,9 +99,9 @@ const HARDWARE_DIRECTORY_READY: &str = "hwservicemanager.ready";
  /// libraries, where Android has a program on either partition look too.
  /// The directory for hardware services is the installed system's own
  /// program and runs on its libraries alone.
 -const VENDOR_LIBRARIES: [&str; 3] = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw"];
 -const ODM_LIBRARIES: [&str; 4] = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64"];
+-const SYSTEM_LIBRARIES: [&str; 3] = ["/mnt/system/system/lib64/bootstrap", "/mnt/system/system/lib64", "/mnt/system_ext/lib64"];
 +const VENDOR_LIBRARIES: [&str; 3] = ["/vendor/lib64", "/vendor/lib64/hw", "/system/lib64"];
 +const ODM_LIBRARIES: [&str; 4] = ["/odm/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64"];
- const SYSTEM_LIBRARIES: [&str; 3] = ["/mnt/system/system/lib64/bootstrap", "/mnt/system/system/lib64", "/mnt/system_ext/lib64"];
++const SYSTEM_LIBRARIES: [&str; 3] = ["/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap", "/mnt/system_ext/lib64"];
  
  /// The installed system's folders, where a program on the vendor or the
+ /// odm partition finds the few libraries it asks for that none of its own
 @@ -123,7 +123,17 @@ pub(crate) fn libraries_of(path: &str, bundle: Option<&Path>) -> Vec<String> {
          _ => (&SYSTEM_LIBRARIES, &[]),
      };
@@ -342,6 +337,93 @@ index ef5916c..658e15e 100644
      };
      Started { service, sockets: program.sockets.clone(), environment: program.environment.clone(), anew: false }
  }
+diff --git a/crates/skyward-programs/tests/phones.rs b/crates/skyward-programs/tests/phones.rs
+index 6f30216..36f6bf0 100644
+--- a/crates/skyward-programs/tests/phones.rs
++++ b/crates/skyward-programs/tests/phones.rs
+@@ -60,9 +60,9 @@ fn strings(words: &[&str]) -> Vec<String> {
+ 
+ /// The folders a program finds its libraries in, by the partition it is
+ /// on.
+-const ON_VENDOR: [&str; 5] = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"];
+-const ON_ODM: [&str; 6] = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"];
+-const ON_SYSTEM: [&str; 3] = ["/mnt/system/system/lib64/bootstrap", "/mnt/system/system/lib64", "/mnt/system_ext/lib64"];
++const ON_VENDOR: [&str; 5] = ["/vendor/lib64", "/vendor/lib64/hw", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap", "/system/lib64"];
++const ON_ODM: [&str; 6] = ["/odm/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap", "/system/lib64"];
++const ON_SYSTEM: [&str; 3] = ["/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap", "/mnt/system_ext/lib64"];
+ 
+ /// A program kept running as `user` in `groups`, with nothing else said
+ /// of it.
+@@ -80,6 +80,7 @@ fn program(path: &str, libraries: &[&str], user: &str, groups: &[&str]) -> Servi
+         user: Some(user.into()),
+         groups: strings(groups),
+         capabilities: Vec::new(),
++        environment: Default::default(),
+     }
+ }
+ 
+@@ -204,6 +205,7 @@ fn every_phone_names_one_program_for_each_service() {
+ fn nezha_s_programs_are_found_as_they_were_started_on_the_phone() {
+     let steps = secure::steps(&phone("nezha", &[("ro.boot.hardware", "qcom"), ("ro.special_edition", "true")])).unwrap();
+     let expected = [
++        Started::from(Service { ready_property: Some("hwservicemanager.ready".into()), ..program("/mnt/system_ext/bin/hwservicemanager", &ON_SYSTEM, "system", &["system", "readproc"]) }),
+         Started { service: listeners(), sockets: vec![socket("notify-topology", "drmrpc")], environment: Vec::new(), anew: false },
+         Started {
+             service: Service { capabilities: strings(&["WAKE_ALARM", "BLOCK_SUSPEND"]), ..program("/vendor/bin/hlosminkdaemon", &ON_VENDOR, "system", &["system", "oem_2912", "wakelock"]) },
+@@ -241,6 +243,7 @@ fn nezha_s_other_builds_reach_their_weaver_s_secure_element_through_the_secure_e
+         assert_eq!(
+             names(&steps),
+             [
++                "hwservicemanager",
+                 "qseecomd",
+                 "hlosminkdaemon",
+                 "android.hardware.security.onekeymint-service-qti",
+@@ -280,6 +283,7 @@ fn ishtar_s_programs_are_found_as_they_were_started_on_the_phone_and_its_opener_
+     let properties = [("ro.boot.hardware", "qcom"), ("ro.boot.product.vendor.sku", "kalama"), ("ro.boot.product.hardware.sku", "ishtar")];
+     let steps = secure::steps(&phone("ishtar", &properties)).unwrap();
+     let expected = [
++        Started::from(Service { ready_property: Some("hwservicemanager.ready".into()), ..program("/mnt/system_ext/bin/hwservicemanager", &ON_SYSTEM, "system", &["system", "readproc"]) }),
+         Started { service: listeners(), sockets: vec![socket("notify-topology", "drmrpc")], environment: Vec::new(), anew: false },
+         Started {
+             service: program("/vendor/bin/ssgtzd", &ON_VENDOR, "system", &["system", "oem_2912"]),
+@@ -287,12 +291,12 @@ fn ishtar_s_programs_are_found_as_they_were_started_on_the_phone_and_its_opener_
+             environment: Vec::new(),
+             anew: false,
+         },
++        Started::from(Service { ..program("/vendor/bin/hw/vendor.qti.hardware.qseecom@1.0-service", &ON_VENDOR, "system", &["system", "drmrpc"]) }),
+         Started::from(Service {
+             ready_service: Some(KEYS.into()),
+             registers: strings(&[SHARED_SECRET, CLOCK, PROVISIONING]),
+             ..program("/vendor/bin/hw/android.hardware.security.keymint-service-qti", &ON_VENDOR, "system", &["system", "drmrpc"])
+         }),
+-        Started::from(Service { ready_property: Some("hwservicemanager.ready".into()), ..program("/mnt/system_ext/bin/hwservicemanager", &ON_SYSTEM, "system", &["system", "readproc"]) }),
+         Started::from(Service {
+             ready_hardware_service: Some("android.hardware.gatekeeper@1.0::IGatekeeper/default".into()),
+             ..program("/vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti", &ON_VENDOR, "system", &["system"])
+@@ -330,9 +334,9 @@ fn ishtar_s_programs_look_in_its_bundle_before_the_installed_system_s_folders()
+     let libraries = |path: &str| &found.iter().find(|s| s.service.path == path).unwrap_or_else(|| panic!("{path} is started")).service.libraries;
+     assert_eq!(
+         *libraries("/vendor/bin/hw/android.hardware.security.keymint-service-qti"),
+-        ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", bundle, "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
++        ["/vendor/lib64", "/vendor/lib64/hw", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap", "/system/lib64", bundle]
+     );
+-    assert_eq!(*libraries("/mnt/system_ext/bin/hwservicemanager"), ["/mnt/system/system/lib64/bootstrap", "/mnt/system/system/lib64", "/mnt/system_ext/lib64", bundle]);
++    assert_eq!(*libraries("/mnt/system_ext/bin/hwservicemanager"), ["/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap", "/mnt/system_ext/lib64", bundle]);
+ }
+ 
+ /// A phone whose weaver's secure element is behind a service of its own,
+@@ -345,9 +349,11 @@ fn dada_s_weaver_goes_through_the_secure_element_service_to_the_element_s_own_se
+     assert_eq!(
+         names(&steps),
+         [
++            "hwservicemanager",
+             "qseecomd",
+             "ssgtzd",
+             "hlosminkdaemon",
++            "vendor.qti.hardware.qseecom@1.0-service",
+             "android.hardware.security.keymint-service-qti",
+             "android.hardware.gatekeeper-service-qti",
+             "android.hardware.secure_element-service.qti",
 diff --git a/crates/skyward-sys/src/ueventd.rs b/crates/skyward-sys/src/ueventd.rs
 index c2e51de..3cf8f4f 100644
 --- a/crates/skyward-sys/src/ueventd.rs
@@ -358,10 +440,10 @@ index c2e51de..3cf8f4f 100644
      ("radio", 1001),
      ("bluetooth", 1002),
 diff --git a/crates/skyward-ui/src/app/act.rs b/crates/skyward-ui/src/app/act.rs
-index 1bb2ea0..a677290 100644
+index 6d85698..4c0e47c 100644
 --- a/crates/skyward-ui/src/app/act.rs
 +++ b/crates/skyward-ui/src/app/act.rs
-@@ -565,10 +565,9 @@ impl App {
+@@ -656,10 +656,9 @@ impl App {
                  }
              }
              Action::ImeCandidate(i) => {
@@ -375,7 +457,7 @@ index 1bb2ea0..a677290 100644
                  }
                  self.edits += 1;
                  self.refresh_keyboard_area();
-@@ -776,20 +775,18 @@ impl App {
+@@ -868,20 +867,18 @@ impl App {
                      return Vec::new();
                  }
                  Cap::Space if self.state.ime.composing() => {
@@ -629,7 +711,7 @@ index deefa91..7b9851e 100644
          // answers at all is the whole question.
          if now.is_some() && now != was && crate::services::reachable() {
 diff --git a/crates/skyward/src/services.rs b/crates/skyward/src/services.rs
-index addcc9b..b748fa2 100644
+index 28a2b14..6b649f1 100644
 --- a/crates/skyward/src/services.rs
 +++ b/crates/skyward/src/services.rs
 @@ -448,7 +448,12 @@ fn run(s: &Service, who: &Credentials, given: &Given) -> Result<String> {
@@ -646,6 +728,3 @@ index addcc9b..b748fa2 100644
      let mut libraries = s.libraries.clone();
      for (name, value) in &given.environment {
          match name == LIBRARY_PATH {
--- 
-2.43.0
-

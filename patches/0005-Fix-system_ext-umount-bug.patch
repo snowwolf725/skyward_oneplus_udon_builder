@@ -1,14 +1,14 @@
-From ce83bb711abc96f749a4bc2d05c42f52dd947d1d Mon Sep 17 00:00:00 2001
-From: SnowWolf725 <snowwolf725@gmail.com>
-Date: Wed, 9 Dec 2026 15:56:30 +0800
-Subject: [PATCH] Fix system_ext umount bug
+From a5b3fbddd18c9971758d8dea6f36937732385c2b Mon Sep 17 00:00:00 2001
+From: rebuilder <rebuilder@local>
+Date: Sun, 27 Dec 2026 18:56:41 +0800
+Subject: [PATCH] step 0005-Fix-system_ext-umount-bug.patch
 
 ---
  crates/skyward-vab/src/partitions.rs | 15 ++++++++++++---
  1 file changed, 12 insertions(+), 3 deletions(-)
 
 diff --git a/crates/skyward-vab/src/partitions.rs b/crates/skyward-vab/src/partitions.rs
-index cf4c0fb..53f42a8 100644
+index bc897b9..728844b 100644
 --- a/crates/skyward-vab/src/partitions.rs
 +++ b/crates/skyward-vab/src/partitions.rs
 @@ -4,6 +4,7 @@ use anyhow::{ensure, Context, Result};
@@ -19,7 +19,7 @@ index cf4c0fb..53f42a8 100644
  use std::path::{Path, PathBuf};
  
  /// A logical partition of super, mapped and mounted read-only.
-@@ -474,9 +475,17 @@ pub fn release_partitions(slot: Slot, busy: &[PathBuf]) -> Result<()> {
+@@ -483,9 +484,17 @@ pub fn release_partitions(slot: Slot, busy: &[PathBuf]) -> Result<()> {
      for m in mounted_partitions(slot)?.into_iter().rev() {
          if busy.contains(&m.mount_point) {
              mount::umount_detach_over(&m.mount_point)?;
@@ -40,6 +40,3 @@ index cf4c0fb..53f42a8 100644
          }
      }
      Ok(())
--- 
-2.43.0
-

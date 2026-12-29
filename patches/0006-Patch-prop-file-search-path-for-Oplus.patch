@@ -1,19 +1,17 @@
-From 7ef5a1e30bee962e9c488f7f921377cec3d38b3e Mon Sep 17 00:00:00 2001
-From: SnowWolf725 <snowwolf725@gmail.com>
-Date: Wed, 9 Dec 2026 16:02:40 +0800
-Subject: [PATCH] Patch prop file search path for Oplus
-
-Author:      SorasakiHinaHusband
+From 77ef2db0dafba3fb442bb00f907dea7c9c09247b Mon Sep 17 00:00:00 2001
+From: rebuilder <rebuilder@local>
+Date: Sun, 27 Dec 2026 18:56:41 +0800
+Subject: [PATCH] step 0006-Patch-prop-file-search-path-for-Oplus.patch
 
 ---
  crates/skyward-info/src/lib.rs | 8 ++++++--
  1 file changed, 6 insertions(+), 2 deletions(-)
 
 diff --git a/crates/skyward-info/src/lib.rs b/crates/skyward-info/src/lib.rs
-index 59993e5..d0452a9 100644
+index d6ef6a7..44497e0 100644
 --- a/crates/skyward-info/src/lib.rs
 +++ b/crates/skyward-info/src/lib.rs
-@@ -264,7 +264,8 @@ impl SystemProps {
+@@ -417,7 +417,8 @@ impl SystemProps {
  
  /// The order init reads build.prop files in at boot; later files override
  /// earlier ones.
@@ -23,7 +21,7 @@ index 59993e5..d0452a9 100644
  
  /// What init names the properties the bootloader passes.
  const BOOT_PROPS: &str = "ro.boot.";
-@@ -286,7 +287,10 @@ pub fn installed_props(slot: Slot) -> Result<HashMap<String, String>> {
+@@ -439,7 +440,10 @@ pub fn installed_props(slot: Slot) -> Result<HashMap<String, String>> {
          let files: &[&str] = match base(m).as_str() {
              "system" => &["system/build.prop"],
              "vendor" => &["default.prop", "build.prop"],
@@ -35,6 +33,3 @@ index 59993e5..d0452a9 100644
          };
          for f in files {
              let path = m.mount_point.join(f);
--- 
-2.43.0
-

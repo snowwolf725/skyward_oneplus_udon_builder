@@ -1,7 +1,7 @@
-From 56a28aecc546eaa1a10222ee943031684ef0a1ea Mon Sep 17 00:00:00 2001
-From: SnowWolf725 <snowwolf725@gmail.com>
-Date: Sat, 12 Dec 2026 22:17:05 +0800
-Subject: [PATCH] Patch IME
+From 02d2ed659dc5c9e1c4eba9c3e71aacc3836c47dd Mon Sep 17 00:00:00 2001
+From: rebuilder <rebuilder@local>
+Date: Sun, 27 Dec 2026 18:56:41 +0800
+Subject: [PATCH] step 0010-Patch-IME.patch
 
 ---
  crates/skyward-preview/src/main.rs    |   19 +-
@@ -24,10 +24,10 @@ Subject: [PATCH] Patch IME
  create mode 100644 crates/skyward-ui/src/zhuyin_data.rs
 
 diff --git a/crates/skyward-preview/src/main.rs b/crates/skyward-preview/src/main.rs
-index d2e9486..4be3089 100644
+index bb0e691..1458edc 100644
 --- a/crates/skyward-preview/src/main.rs
 +++ b/crates/skyward-preview/src/main.rs
-@@ -24,6 +24,7 @@ use skyward_ui::app::NotUnlocked;
+@@ -25,6 +25,7 @@ use skyward_ui::app::NotUnlocked;
  use skyward_ui::canvas::Drawn;
  use skyward_ui::editor::{EditAct, EditKey, EditPart};
  use skyward_ui::widgets::{self, Bar, Bolt, Cap, Layer};
@@ -35,7 +35,7 @@ index d2e9486..4be3089 100644
  use skyward_ui::{editor, fmt, pages, Canvas, Ctx, Fonts, Lang, Theme};
  use skyward_vab::{BootSlots, FailureCode, Hold, Slot, SnapshotState, Standing};
  use std::collections::BTreeSet;
-@@ -643,7 +644,7 @@ fn main() -> Result<()> {
+@@ -730,7 +731,7 @@ fn main() -> Result<()> {
      let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
          app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
      };
@@ -44,7 +44,7 @@ index d2e9486..4be3089 100644
          ("11-install-light-locked", Screen::Install, false, &|app| {
              app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
          }),
-@@ -899,6 +900,22 @@ fn main() -> Result<()> {
+@@ -986,6 +987,22 @@ fn main() -> Result<()> {
          }),
          ("153-wlan-light-searching", Screen::Wlan, false, &|app| app.state.wlan = Some(Wlan { power: Power::On, ..Wlan::default() })),
          ("154-wlan-add-light", Screen::WlanAdd, false, &|app| adding(app, "", Security::Open, Field::Name, false)),
@@ -68,7 +68,7 @@ index d2e9486..4be3089 100644
              adding(app, "Skyward-Attic", Security::Psk, Field::Password, false);
              app.state.password = "skyward2024".into();
 diff --git a/crates/skyward-ui/src/app/act.rs b/crates/skyward-ui/src/app/act.rs
-index 71da674..1bb2ea0 100644
+index 4f7786d..6d85698 100644
 --- a/crates/skyward-ui/src/app/act.rs
 +++ b/crates/skyward-ui/src/app/act.rs
 @@ -1,6 +1,7 @@
@@ -79,7 +79,7 @@ index 71da674..1bb2ea0 100644
  
  impl App {
      /// Carry out a tapped control.
-@@ -252,6 +253,7 @@ impl App {
+@@ -343,6 +344,7 @@ impl App {
              Action::RenameEntry => {
                  self.state.new_name = self.state.file.as_ref().expect("the file page shows an entry").name.as_str().into();
                  self.state.layer = Layer::Letters;
@@ -87,7 +87,7 @@ index 71da674..1bb2ea0 100644
                  self.open(Screen::Rename);
              }
              Action::EditEntry => return vec![Effect::OpenText(self.entry_path())],
-@@ -439,6 +441,7 @@ impl App {
+@@ -530,6 +532,7 @@ impl App {
                  let running = self.term.as_ref().is_some_and(|term| term.running);
                  self.open(Screen::Terminal);
                  self.state.layer = Layer::Letters;
@@ -95,7 +95,7 @@ index 71da674..1bb2ea0 100644
                  if running {
                      return vec![Effect::ShellTo(folder)];
                  }
-@@ -551,6 +554,7 @@ impl App {
+@@ -642,6 +645,7 @@ impl App {
                  self.state.password.clear();
                  self.state.show_password = false;
                  self.state.layer = Layer::Letters;
@@ -103,7 +103,7 @@ index 71da674..1bb2ea0 100644
                  self.open(Screen::WlanAdd);
              }
              Action::TypeInto(field) => {
-@@ -560,6 +564,26 @@ impl App {
+@@ -651,6 +655,26 @@ impl App {
                      self.refresh();
                  }
              }
@@ -130,7 +130,7 @@ index 71da674..1bb2ea0 100644
              Action::ChooseSecurity => {
                  self.state.adding.as_mut().expect("the protection is on the page that adds a network").choosing = true;
                  // The page draws the row held down while its list is open.
-@@ -725,6 +749,53 @@ impl App {
+@@ -817,6 +841,53 @@ impl App {
      /// opens the first result of a search, and runs a terminal's command.
      fn type_key(&mut self, cap: Cap, now: u64) -> Vec<Effect> {
          let (l, layer) = (self.state.lang, self.state.layer);
@@ -184,7 +184,7 @@ index 71da674..1bb2ea0 100644
          if self.screen() == Screen::Decrypt {
              self.entering();
          }
-@@ -742,6 +813,7 @@ impl App {
+@@ -834,6 +905,7 @@ impl App {
                  self.state.layer = if self.state.layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted };
              }
              Cap::Show(layer) => self.state.layer = layer,
@@ -193,7 +193,7 @@ index 71da674..1bb2ea0 100644
                  Screen::Search => {
                      if let Some(first) = search::find_on(&self.state.search, l, |screen| self.state.offers(screen)).first() {
 diff --git a/crates/skyward-ui/src/app/editing.rs b/crates/skyward-ui/src/app/editing.rs
-index a509094..3c0c4ee 100644
+index a725fe4..a3510b5 100644
 --- a/crates/skyward-ui/src/app/editing.rs
 +++ b/crates/skyward-ui/src/app/editing.rs
 @@ -101,7 +101,7 @@ impl App {
@@ -226,7 +226,7 @@ index 2ce4727..82af095 100644
          if strays {
              self.say(l.pick(texts::toast::STRAY_BYTES), now);
 diff --git a/crates/skyward-ui/src/app/mod.rs b/crates/skyward-ui/src/app/mod.rs
-index 35ca597..56ada60 100644
+index 585200c..34d147c 100644
 --- a/crates/skyward-ui/src/app/mod.rs
 +++ b/crates/skyward-ui/src/app/mod.rs
 @@ -24,6 +24,7 @@ use crate::term::{self, Term, TermKey};
@@ -237,7 +237,7 @@ index 35ca597..56ada60 100644
  use skyward_info::DeviceInfo;
  use skyward_install::{Candidate as FlashCandidate, Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
  use skyward_net::download::{Failure, Progress};
-@@ -340,6 +341,12 @@ pub enum Action {
+@@ -375,6 +376,12 @@ pub enum Action {
      SystemSize(usize),
      /// A key of the on-screen keyboard.
      Type(Cap),
@@ -250,7 +250,7 @@ index 35ca597..56ada60 100644
      /// A key of the terminal's row above the keyboard.
      TermKey(TermKey),
      /// A part of the editor page: a key of its rows above the keyboard, a
-@@ -1918,6 +1925,13 @@ impl App {
+@@ -2170,6 +2177,13 @@ impl App {
  
      /// What the page shows changed only in rows `first..end`: draw those
      /// again, and the rest stays as drawn.
@@ -265,16 +265,19 @@ index 35ca597..56ada60 100644
          if self.frame.is_none() {
              return;
 diff --git a/crates/skyward-ui/src/app/nav.rs b/crates/skyward-ui/src/app/nav.rs
-index 2759fda..f4088d5 100644
+index c33d80f..b394980 100644
 --- a/crates/skyward-ui/src/app/nav.rs
 +++ b/crates/skyward-ui/src/app/nav.rs
-@@ -377,10 +377,12 @@ impl App {
+@@ -393,6 +393,7 @@ impl App {
              Screen::Search => {
                  self.state.search.clear();
                  self.state.layer = Layer::Letters;
 +                self.state.ime = Ime::default();
                  Vec::new()
              }
+             Screen::PlugIn => {
+@@ -405,6 +406,7 @@ impl App {
+             Screen::PlugInRuntime | Screen::PlugInDetail => Vec::new(),
              Screen::Terminal => {
                  self.state.layer = Layer::Letters;
 +                self.state.ime = Ime::default();
@@ -282,11 +285,11 @@ index 2759fda..f4088d5 100644
                      self.shell_folder = "/".into();
                      vec![Effect::StartShell(self.shell_folder.clone())]
 diff --git a/crates/skyward-ui/src/app/state.rs b/crates/skyward-ui/src/app/state.rs
-index 5b974ec..8395aaa 100644
+index 413b622..4317105 100644
 --- a/crates/skyward-ui/src/app/state.rs
 +++ b/crates/skyward-ui/src/app/state.rs
-@@ -164,6 +164,8 @@ pub struct State {
-     pub search: Line,
+@@ -180,6 +180,8 @@ pub struct State {
+     pub plugin_install: Option<PlugInInstall>,
      /// The on-screen keyboard's layer.
      pub layer: Layer,
 +    /// The on-screen input method; English until the user switches.
@@ -294,9 +297,9 @@ index 5b974ec..8395aaa 100644
      /// The keys of the on-screen keyboard fingers hold down, and the choice
      /// of a list open over the page a finger holds down.
      pub held: Vec<Action>,
-@@ -331,6 +333,7 @@ impl Default for State {
-             turned_down: None,
-             search: Line::default(),
+@@ -355,6 +357,7 @@ impl Default for State {
+             plugin_shot: None,
+             plugin_install: None,
              layer: Layer::Letters,
 +            ime: Ime::default(),
              held: Vec::new(),
@@ -370,10 +373,10 @@ index cac60d5..8029d77 100644
      fn a_network_is_added_by_hand_with_its_name_protection_and_password() {
          let (f, i) = (fonts(), info());
 diff --git a/crates/skyward-ui/src/lib.rs b/crates/skyward-ui/src/lib.rs
-index 6645d2c..ab09313 100644
+index fbb316d..ffce317 100644
 --- a/crates/skyward-ui/src/lib.rs
 +++ b/crates/skyward-ui/src/lib.rs
-@@ -24,6 +24,8 @@ pub mod term;
+@@ -26,6 +26,8 @@ pub mod term;
  pub(crate) mod texts;
  pub mod theme;
  pub mod widgets;
@@ -383,7 +386,7 @@ index 6645d2c..ab09313 100644
  pub use app::App;
  pub use canvas::Canvas;
 diff --git a/crates/skyward-ui/src/pages.rs b/crates/skyward-ui/src/pages.rs
-index 620f82b..c0145c2 100644
+index a72a884..2f6b062 100644
 --- a/crates/skyward-ui/src/pages.rs
 +++ b/crates/skyward-ui/src/pages.rs
 @@ -17,6 +17,7 @@ use crate::search;
@@ -394,7 +397,7 @@ index 620f82b..c0145c2 100644
  use crate::icons::{self, Icon};
  use crate::widgets::{self, Caption, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
  use skyward_info::{DeviceInfo, VERSION};
-@@ -765,7 +766,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
+@@ -772,7 +773,7 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
      let bottom = match keys {
          Keys::Letters => {
              let top = m.h as f32 - widgets::keyboard_height(t);
@@ -403,7 +406,7 @@ index 620f82b..c0145c2 100644
              if takes {
                  out.extend(caps.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
              }
-@@ -1788,8 +1789,47 @@ pub fn reset(cx: &Ctx) -> Frame {
+@@ -1795,8 +1796,47 @@ pub fn reset(cx: &Ctx) -> Frame {
  /// is, and its keys as touch targets.
  fn keyboard_hits(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, enter: &str, out: &mut Vec<Hit>) -> f32 {
      let top = t.m.h as f32 - widgets::keyboard_height(t);
@@ -466,10 +469,10 @@ index cff26e7..9cd0522 100644
                  Vec::new()
              }
 diff --git a/crates/skyward-ui/src/widgets.rs b/crates/skyward-ui/src/widgets.rs
-index a68648d..c51f55c 100644
+index a87589d..812696d 100644
 --- a/crates/skyward-ui/src/widgets.rs
 +++ b/crates/skyward-ui/src/widgets.rs
-@@ -3067,6 +3067,8 @@ pub enum Layer {
+@@ -3070,6 +3070,8 @@ pub enum Layer {
      Digits,
      /// The rest of the ASCII symbols.
      Symbols,
@@ -478,7 +481,7 @@ index a68648d..c51f55c 100644
  }
  
  /// A key of the on-screen keyboard.
-@@ -3079,15 +3081,18 @@ pub enum Cap {
+@@ -3082,15 +3084,18 @@ pub enum Cap {
      Enter,
      /// Show another layer.
      Show(Layer),
@@ -501,7 +504,7 @@ index a68648d..c51f55c 100644
      }
  }
  
-@@ -3115,7 +3120,7 @@ pub fn keyboard_height(t: &Theme) -> f32 {
+@@ -3118,7 +3123,7 @@ pub fn keyboard_height(t: &Theme) -> f32 {
  /// each key answers a touch, the gaps between keys shared out among their
  /// neighbours.
  #[allow(clippy::too_many_arguments)]
@@ -510,7 +513,7 @@ index a68648d..c51f55c 100644
      let m = &t.m;
      let w = m.w as f32;
      let kb_w = w.min(m.dp(680.0));
-@@ -3126,56 +3131,114 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
+@@ -3129,56 +3134,114 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
          (Rgba::rgb(224, 226, 231), Rgba::rgb(255, 255, 255), Rgba::rgb(193, 198, 207), Rgba::rgb(0, 0, 0), Rgba::rgb(138, 141, 147))
      };
      c.fill_rect(0.0, top, w, keyboard_height(t), panel);
@@ -654,7 +657,7 @@ index a68648d..c51f55c 100644
          let plain = matches!(cap, Cap::Char(_) | Cap::Space);
          let base = match cap {
              Cap::Enter => t.pal.accent,
-@@ -3193,12 +3256,16 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
+@@ -3196,12 +3259,16 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer:
              Cap::Char(ch) => {
                  let label = if layer == Layer::Shifted { ch.to_ascii_uppercase() } else { ch };
                  c.text_center(&f.heading, &label.to_string(), cx, cy, glyph_px, ink);
@@ -671,7 +674,7 @@ index a68648d..c51f55c 100644
              Cap::Shift => {
                  // An upward arrow, solid while the next letter is a capital.
                  let s = m.dp(9.0);
-@@ -3822,8 +3889,8 @@ mod tests {
+@@ -3825,8 +3892,8 @@ mod tests {
          let enter = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Enter).unwrap().0;
          let space = |keys: &[(Rect, Cap)]| keys.iter().find(|(_, cap)| *cap == Cap::Space).unwrap().0;
          let top = 2608.0 - keyboard_height(&t);
@@ -682,7 +685,7 @@ index a68648d..c51f55c 100644
          assert!(enter(&wide).w > enter(&plain).w && space(&wide).w < space(&plain).w);
          assert_eq!(enter(&wide).x + enter(&wide).w, enter(&plain).x + enter(&plain).w, "from the same right end");
          assert!(space(&wide).w > enter(&wide).w, "and the space bar stays the widest key");
-@@ -3862,7 +3929,7 @@ mod tests {
+@@ -3865,7 +3932,7 @@ mod tests {
              let enters =
                  [texts::page::DECRYPT, texts::wlan::CONNECT, texts::common::DONE, texts::search::SEARCH, texts::keyboard::ENTER, texts::keyboard::NEW_LINE];
              for enter in enters {
@@ -2620,6 +2623,3 @@ index 0000000..275def1
 +        assert_eq!(lookup("ㄉㄉㄉ"), "");
 +    }
 +}
--- 
-2.43.0
-
